@@ -116,3 +116,16 @@ Trigger it manually via **Actions → Run workflow** or by pushing a version tag
 - All audio streams and transcripts go **directly** from your machine to the official Google Gemini Live WebSocket API (`generativelanguage.googleapis.com`) using your own API key(s).
 - No third-party relay servers, no telemetry, and no cloud storage.
 - Settings (`voiceglass_config.json`) and call history (`voiceglass_history.json`) remain strictly local.
+
+---
+
+## 📄 License
+
+This project is licensed under the [MIT License](LICENSE) — anyone is free to use, modify, and distribute the code for any purpose.
+
+---
+
+## 💖 Support
+
+* **USDT (TRC-20):** TBqmrCobqw8tHewLGTSsdi5Nc47EuU3hmc
+* **USDT (TON):** UQC2slsGHVN6LwnP5vlkO7kpXQew6MDmn-AbPNq9_wjdCmvM
