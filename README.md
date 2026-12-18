@@ -71,10 +71,10 @@ VoiceGlass sits transparently between your microphone, your headphones, and any 
 
 ---
 
-## 🚀 Quick Start (Portable Binary)
+## 🚀 Quick Start (Windows Portable)
 
-1. Download the binary for your OS from **Releases** (or build from source below).
-2. Run **VoiceGlass**:
+1. Download **`VoiceGlass-windows-x64.exe`** from [**Releases**](https://github.com/Your-gid/VoiceGlass/releases/latest) — no Rust, Python, or VC++ Redistributable required.
+2. Run **`VoiceGlass-windows-x64.exe`**:
    - **Step 1:** Choose your preferred interface language.
    - **Step 2:** Click **Install Audio Driver** if the virtual audio devices are not yet present, then enter your **Gemini API Key** (you can get one from [Google AI Studio](https://aistudio.google.com/)).
    - **Step 3:** Click **Finish & Open VoiceGlass**.
@@ -83,31 +83,70 @@ VoiceGlass sits transparently between your microphone, your headphones, and any 
 
 ---
 
-## 🛠️ Building from Source
+## 🛠️ Installing & Building on Linux and macOS
 
-### Prerequisites
-- [Rust](https://rustup.rs/) (stable toolchain)
-- **Windows:** MSVC Build Tools + WebView2 (pre-installed on Windows 10/11)
-- **Linux (Ubuntu/Debian):**
-  ```bash
-  sudo apt-get update
-  sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev pkg-config
-  ```
-- **macOS:** Xcode Command Line Tools (`xcode-select --install`)
+### Linux (Ubuntu / Debian / Fedora / Arch)
 
-### Build Release Binary
-```bash
+1. **Install system dependencies & Rust:**
+   - **Ubuntu / Debian:**
+     ```bash
+     sudo apt-get update
+     sudo apt-get install -y git build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev pulseaudio-utils
+     ```
+   - **Fedora:**
+     ```bash
+     sudo dnf install -y git gcc pkg-config webkit2gtk4.1-devel gtk3-devel alsa-lib-devel pulseaudio-utils
+     ```
+   - **Arch Linux:**
+     ```bash
+     sudo pacman -S --needed git base-devel pkgconf webkit2gtk-4.1 gtk3 alsa-lib libpulse
+     ```
+   - **Install Rust (if not installed):**
+     ```bash
+     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+     source "$HOME/.cargo/env"
+     ```
+
+2. **Clone and build VoiceGlass:**
+   ```bash
+   git clone https://github.com/Your-gid/VoiceGlass.git
+   cd VoiceGlass
+   cargo build --release
+   ./target/release/voiceglass
+   ```
+   On first launch, click **Install Audio Driver** in the setup wizard to automatically create the PipeWire/PulseAudio virtual sinks (`voiceglass_mic_cable` and `voiceglass_sys_cable`).
+
+---
+
+### macOS (Apple Silicon & Intel)
+
+1. **Install Xcode Command Line Tools & Rust:**
+   ```bash
+   xcode-select --install
+   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+   source "$HOME/.cargo/env"
+   ```
+
+2. **Clone and build VoiceGlass:**
+   ```bash
+   git clone https://github.com/Your-gid/VoiceGlass.git
+   cd VoiceGlass
+   cargo build --release
+   ./target/release/voiceglass
+   ```
+   On first launch, click **Install Audio Driver** to install **BlackHole 2ch** and **BlackHole 16ch** via Homebrew (or download them from [existential.audio/blackhole](https://existential.audio/blackhole/) if Homebrew is not installed).
+
+---
+
+### Windows (Building from Source)
+
+Requires [Rust](https://rustup.rs/) (MSVC toolchain) and WebView2 (pre-installed on Windows 10/11):
+```powershell
+git clone https://github.com/Your-gid/VoiceGlass.git
+cd VoiceGlass
 cargo build --release
+.\target\release\voiceglass.exe
 ```
-The compiled binary will be at `target/release/voiceglass` (or `target\release\voiceglass.exe` on Windows).
-
-### Automated Multi-OS Builds (GitHub Actions)
-This repository includes [`.github/workflows/release.yml`](.github/workflows/release.yml), which automatically builds portable binaries for:
-- **Windows (`x64`)** — `VoiceGlass-windows-x64.exe`
-- **Linux (`x64`)** — `VoiceGlass-linux-x64`
-- **macOS (`Universal: Apple Silicon + Intel`)** — `VoiceGlass-macos-universal.zip`
-
-Trigger it manually via **Actions → Run workflow** or by pushing a version tag (`git tag v1.0.0 && git push --tags`).
 
 ---
 
