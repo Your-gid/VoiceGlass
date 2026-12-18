@@ -1,0 +1,1015 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>VoiceGlass</title>
+<style>
+  :root {
+    --glass-bg: rgba(11, 11, 14, 0.78);
+    --glass-card: rgba(255, 255, 255, 0.045);
+    --glass-border: rgba(255, 255, 255, 0.14);
+    --glass-highlight: rgba(255, 255, 255, 0.22);
+    --text-main: rgba(250, 250, 252, 0.96);
+    --text-dim: rgba(190, 195, 205, 0.65);
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --err: #fb7185;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #0d0d11 !important;
+    font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: var(--text-main);
+    user-select: none;
+  }
+
+  .shell {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+    background: linear-gradient(160deg, #17171d 0%, #0d0d11 45%, #09090c 100%);
+    border: 1px solid var(--glass-border);
+    box-shadow: inset 0 1px 0 var(--glass-highlight);
+    display: flex;
+    flex-direction: column;
+    padding: 12px 14px;
+    gap: 10px;
+    overflow: hidden;
+  }
+
+  /* Resize handles */
+  .rz { position: fixed; z-index: 50; }
+  .rz-n { top: 0; left: 10px; right: 10px; height: 6px; cursor: n-resize; }
+  .rz-s { bottom: 0; left: 10px; right: 10px; height: 6px; cursor: s-resize; }
+  .rz-w { left: 0; top: 10px; bottom: 10px; width: 6px; cursor: w-resize; }
+  .rz-e { right: 0; top: 10px; bottom: 10px; width: 6px; cursor: e-resize; }
+  .rz-nw { top: 0; left: 0; width: 12px; height: 12px; cursor: nw-resize; }
+  .rz-ne { top: 0; right: 0; width: 12px; height: 12px; cursor: ne-resize; }
+  .rz-sw { bottom: 0; left: 0; width: 12px; height: 12px; cursor: sw-resize; }
+  .rz-se { bottom: 0; right: 0; width: 12px; height: 12px; cursor: se-resize; }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-bottom: 2px;
+  }
+
+  .drag-area {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+    cursor: grab;
+    min-height: 28px;
+  }
+  .drag-area h1 { font-size: 14px; font-weight: 600; letter-spacing: 0.3px; }
+
+  .ws-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 9px; border-radius: 999px; font-size: 11px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: var(--text-dim);
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: rgba(255, 255, 255, 0.25); }
+  .dot.live { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .dot.warn { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+  .dot.err { background: var(--err); box-shadow: 0 0 8px var(--err); }
+
+  .actions { display: flex; align-items: center; gap: 6px; }
+  button { font-family: inherit; color: var(--text-main); border: none; cursor: pointer; transition: all 0.14s ease; }
+
+  .btn-glass {
+    padding: 6px 11px; border-radius: 10px;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    font-size: 12px; font-weight: 500;
+  }
+  .btn-glass:hover { background: rgba(255, 255, 255, 0.14); }
+  .btn-glass.active { background: rgba(255, 255, 255, 0.22); border-color: rgba(255, 255, 255, 0.55); }
+
+  .btn-primary {
+    padding: 7px 16px; border-radius: 10px; font-size: 12.5px; font-weight: 600;
+    background: #ffffff; color: #09090b; border: 1px solid rgba(255, 255, 255, 0.9);
+  }
+  .btn-primary:hover { filter: brightness(0.92); }
+  .btn-primary.stop {
+    background: rgba(255, 255, 255, 0.14); color: #ffffff; border: 1px solid rgba(255, 255, 255, 0.35);
+  }
+
+  .win-btn {
+    width: 28px; height: 28px; border-radius: 9px;
+    background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.11);
+    display: grid; place-items: center; font-size: 13px;
+  }
+  .win-btn:hover { background: rgba(255, 255, 255, 0.16); }
+  .win-btn.close:hover { background: rgba(255, 255, 255, 0.24); }
+
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .card {
+    background: var(--glass-card);
+    border: 1px solid var(--glass-border);
+    border-radius: 14px; padding: 11px 13px;
+    display: flex; flex-direction: column; gap: 8px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  }
+  .history-card {
+    flex: 1; min-height: 110px;
+    background: var(--glass-card);
+    border: 1px solid var(--glass-border);
+    border-radius: 14px; padding: 10px 12px;
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .history-list {
+    flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 5px;
+    scrollbar-width: none;
+  }
+  .history-list::-webkit-scrollbar { display: none; }
+  .hist-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 7px 10px; border-radius: 10px;
+    background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.1);
+    cursor: pointer; transition: background 0.14s ease;
+  }
+  .hist-item:hover { background: rgba(255, 255, 255, 0.1); }
+  .hist-title { font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hist-meta { font-size: 10.5px; color: var(--text-dim); white-space: nowrap; }
+
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .card-title { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 7px; }
+  .badge {
+    font-size: 10px; padding: 2px 7px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.16);
+    color: rgba(240, 240, 245, 0.85);
+  }
+
+  .lang-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 7px; }
+  select, input[type="text"], input[type="password"] {
+    width: 100%; background: rgba(10, 10, 14, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 10px;
+    color: var(--text-main); padding: 6px 9px; font-size: 12px; font-family: inherit; outline: none;
+  }
+  select:focus, input:focus { border-color: rgba(255, 255, 255, 0.5); }
+  option { background: #141418; color: #f8fafc; }
+
+  .swap-btn {
+    width: 28px; height: 28px; border-radius: 9px;
+    background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); font-size: 13px;
+  }
+  .swap-btn:hover { background: rgba(255, 255, 255, 0.16); }
+
+  .dev-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+  .field label { display: block; font-size: 10.5px; color: var(--text-dim); margin-bottom: 3px; }
+
+  .meter-wrap { display: flex; align-items: center; gap: 8px; }
+  .meter-track { flex: 1; height: 5px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+  .meter-fill {
+    height: 100%; width: 0%; border-radius: 999px;
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0.55), #ffffff);
+    transition: width 0.08s linear;
+  }
+
+  .transcripts {
+    flex: 1; min-height: 80px; background: rgba(6, 6, 9, 0.40);
+    border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px;
+    padding: 8px 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; user-select: text;
+    scrollbar-width: none;
+  }
+  .transcripts::-webkit-scrollbar { display: none; }
+  .t-line { font-size: 12px; line-height: 1.38; }
+  .t-in { color: var(--text-dim); }
+  .t-out { color: #ffffff; font-weight: 500; }
+
+  .copilot {
+    background: var(--glass-card); border: 1px solid var(--glass-border);
+    border-radius: 14px; padding: 9px 12px; display: flex; flex-direction: column; gap: 7px;
+  }
+  .copilot-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .copilot-out {
+    display: none; font-size: 12.5px; line-height: 1.4; color: #ffffff;
+    background: rgba(6, 6, 9, 0.40); border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 10px; padding: 7px 10px; max-height: 76px; overflow-y: auto; user-select: text;
+  }
+
+  .banner {
+    display: none; padding: 6px 11px; border-radius: 10px; font-size: 11.5px;
+    background: rgba(251, 113, 133, 0.16); border: 1px solid rgba(251, 113, 133, 0.42); color: #ffe4e6;
+  }
+
+  /* Meeting Mode */
+  #meeting-view { display: none; flex: 1; flex-direction: column; gap: 8px; min-height: 0; }
+  body.meeting-mode .setup-only { display: none !important; }
+  body.meeting-mode #meeting-view { display: flex; }
+
+  .m-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .m-chat-wrap { position: relative; flex: 1; min-height: 120px; display: flex; }
+  .m-chat {
+    flex: 1; background: rgba(6, 6, 9, 0.42);
+    border: 1px solid rgba(255, 255, 255, 0.11); border-radius: 14px;
+    padding: 9px 18px 9px 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 7px; user-select: text;
+    scrollbar-width: none;
+  }
+  .m-chat::-webkit-scrollbar { display: none; }
+  .m-dots {
+    position: absolute; right: 5px; top: 10px; bottom: 10px; width: 10px;
+    display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 3px;
+    pointer-events: none; overflow: hidden;
+  }
+  .m-dot {
+    width: 6px; height: 2px; border-radius: 2px;
+    background: rgba(255, 255, 255, 0.25); transition: all 0.15s ease;
+    pointer-events: auto; cursor: pointer;
+  }
+  .m-dot.active { width: 10px; background: rgba(255, 255, 255, 0.85); }
+  .m-copilot-card {
+    display: none; flex-direction: column; gap: 4px;
+    background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: 12px; padding: 8px 10px; max-height: 120px; overflow-y: auto;
+    scrollbar-width: none; user-select: text;
+  }
+  .m-copilot-card::-webkit-scrollbar { display: none; }
+  .m-copilot-card.open { display: flex; }
+  .m-copilot-head { display: flex; justify-content: space-between; align-items: center; font-size: 10px; color: var(--text-dim); }
+  .m-copilot-body { font-size: 12px; line-height: 1.38; color: #ffffff; }
+  .msg {
+    padding: 7px 10px; border-radius: 12px; font-size: 12px; line-height: 1.38;
+    border: 1px solid rgba(255, 255, 255, 0.12); max-width: 94%; word-wrap: break-word;
+  }
+  .msg.mic { align-self: flex-end; background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.24); }
+  .msg.sys { align-self: flex-start; background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.14); }
+  .msg.copilot { align-self: stretch; max-width: 100%; background: rgba(255, 255, 255, 0.09); border-color: rgba(255, 255, 255, 0.22); }
+  .msg.user-q { align-self: flex-end; background: rgba(255, 255, 255, 0.16); }
+  .msg-meta { font-size: 10px; color: var(--text-dim); margin-bottom: 2px; }
+  .m-input-row { display: flex; gap: 6px; align-items: center; }
+
+  /* Settings Modal */
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(10px);
+    display: none; place-items: center; z-index: 60; border-radius: 18px;
+  }
+  .modal-backdrop.open { display: grid; }
+  .modal {
+    width: 500px; max-width: 92vw; background: rgba(16, 16, 20, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 18px;
+    padding: 18px 20px; display: flex; flex-direction: column; gap: 11px;
+  }
+  .modal h2 { font-size: 15px; font-weight: 600; }
+  .hint { font-size: 11px; color: var(--text-dim); line-height: 1.4; }
+  body.booting .setup-only,
+  body.onboarding-mode .setup-only { display: none !important; }
+  #onboarding-screen { display: none; flex-direction: column; flex: 1; min-height: 0; gap: 14px; }
+  body.onboarding-mode #onboarding-screen { display: flex; }
+</style>
+</head>
+<body class="booting">
+<div class="shell">
+  <div class="rz rz-n" onmousedown="ipcSend('start_resize',{edge:'top'})"></div>
+  <div class="rz rz-s" onmousedown="ipcSend('start_resize',{edge:'bottom'})"></div>
+  <div class="rz rz-w" onmousedown="ipcSend('start_resize',{edge:'left'})"></div>
+  <div class="rz rz-e" onmousedown="ipcSend('start_resize',{edge:'right'})"></div>
+  <div class="rz rz-nw" onmousedown="ipcSend('start_resize',{edge:'top-left'})"></div>
+  <div class="rz rz-ne" onmousedown="ipcSend('start_resize',{edge:'top-right'})"></div>
+  <div class="rz rz-sw" onmousedown="ipcSend('start_resize',{edge:'bottom-left'})"></div>
+  <div class="rz rz-se" onmousedown="ipcSend('start_resize',{edge:'bottom-right'})"></div>
+
+  <div id="onboarding-screen">
+    <div class="topbar">
+      <div class="drag-area" onmousedown="if(event.button===0 && !event.target.closest('button')) ipcSend('start_drag')" ondblclick="toggleMaximize()">
+        <h1>VoiceGlass</h1>
+      </div>
+      <div class="actions">
+        <button class="win-btn" onclick="ipcSend('minimize')">—</button>
+        <button class="win-btn close" onclick="ipcSend('close')">✕</button>
+      </div>
+    </div>
+
+    <div style="flex:1;display:flex;align-items:center;justify-content:center;padding:8px;">
+      <div class="card" style="width:540px;max-width:100%;padding:20px 22px;gap:14px;">
+        <div id="ob-step1" style="display:flex;flex-direction:column;gap:14px;">
+          <div style="display:flex;flex-direction:column;gap:4px;">
+            <h2 data-i18n="ob_step1_title" style="margin:0;font-size:16px;">Choose Interface Language</h2>
+            <span class="hint" data-i18n="ob_step1_sub">You can change this later in Settings</span>
+          </div>
+          <div id="ob-lang-grid" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;"></div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+            <button class="btn-primary" data-i18n="ob_next" onclick="obGoStep(2)">Next</button>
+          </div>
+        </div>
+
+        <div id="ob-step2" style="display:none;flex-direction:column;gap:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <h2 data-i18n="ob_step2_title" style="margin:0;font-size:16px;">Audio Driver Setup</h2>
+            <span id="ob-os-badge" class="pill" style="font-size:10px;padding:3px 8px;"></span>
+          </div>
+          <div style="padding:12px 14px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid var(--glass-border);display:flex;flex-direction:column;gap:10px;">
+            <div id="ob-drv-status" style="font-size:12px;line-height:1.45;"></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button id="ob-btn-install" class="btn-primary" data-i18n="ob_install_btn" onclick="obInstallDriver()">Install Audio Driver</button>
+              <button class="btn-glass" data-i18n="ob_refresh" onclick="obRefreshDevices()">Re-check</button>
+            </div>
+          </div>
+          <div class="field">
+            <label data-i18n="ob_key_opt">Gemini API Key (optional, can add later)</label>
+            <input id="ob-key1" type="password" placeholder="AIza..." />
+          </div>
+          <div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px;">
+            <button class="btn-glass" data-i18n="ob_back" onclick="obGoStep(1)">Back</button>
+            <button class="btn-primary" data-i18n="ob_finish" onclick="obFinish()">Finish &amp; Open VoiceGlass</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="topbar setup-only">
+    <div class="drag-area" onmousedown="if(event.button===0 && !event.target.closest('button')) ipcSend('start_drag')" ondblclick="toggleMaximize()">
+      <h1>VoiceGlass</h1>
+    </div>
+
+    <div class="ws-pills">
+      <div class="pill"><span id="dot-api1" class="dot"></span>API 1</div>
+      <div class="pill"><span id="dot-api2" class="dot"></span>API 2</div>
+    </div>
+
+    <div class="actions">
+      <button id="btn-toggle" class="btn-primary" data-i18n="start" onclick="toggleEngine()">Запустить</button>
+      <button class="btn-glass" data-i18n="settings" onclick="openSettings()">Настройки</button>
+      <button class="win-btn" onclick="ipcSend('minimize')">—</button>
+      <button id="btn-max" class="win-btn" onclick="toggleMaximize()">□</button>
+      <button class="win-btn close" onclick="ipcSend('close')">✕</button>
+    </div>
+  </div>
+
+  <div id="err-banner" class="banner"></div>
+
+  <div class="grid setup-only">
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title" data-i18n="my_voice">Мой голос</div>
+        <button id="btn-mute-mic" class="btn-glass" onclick="toggleMute('mic')">Микр: Вкл</button>
+      </div>
+      <div class="lang-row">
+        <select id="mic-src" onchange="saveLiveSettings()"></select>
+        <button class="swap-btn" onclick="swapLang('mic')">⇄</button>
+        <select id="mic-dst" onchange="saveLiveSettings()"></select>
+      </div>
+      <div class="meter-wrap">
+        <span style="font-size:11px;color:var(--text-dim)" data-i18n="mic_lbl">Микрофон</span>
+        <div class="meter-track"><div id="meter-mic" class="meter-fill"></div></div>
+        <span id="lvl-txt-mic" style="font-size:10px;color:var(--text-dim);min-width:52px;text-align:right;">тишина</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title" data-i18n="partner">Собеседник</div>
+      </div>
+      <div class="lang-row">
+        <select id="sys-src" onchange="saveLiveSettings()"></select>
+        <button class="swap-btn" onclick="swapLang('sys')">⇄</button>
+        <select id="sys-dst" onchange="saveLiveSettings()"></select>
+      </div>
+      <div class="meter-wrap">
+        <span style="font-size:11px;color:var(--text-dim)" data-i18n="call_audio">Звук звонка</span>
+        <div class="meter-track"><div id="meter-sys" class="meter-fill"></div></div>
+        <span id="lvl-txt-sys" style="font-size:10px;color:var(--text-dim);min-width:52px;text-align:right;">тишина</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="history-card setup-only">
+    <div class="card-head">
+      <div class="card-title" data-i18n="history_title">История созвонов</div>
+      <span id="history-count" class="hint"></span>
+    </div>
+    <div id="history-list" class="history-list"></div>
+  </div>
+
+  <!-- Compact Meeting Overlay -->
+  <div id="meeting-view">
+    <div class="m-head">
+      <div class="drag-area" style="gap:7px;" onmousedown="if(event.button===0 && !event.target.closest('button')) ipcSend('start_drag')" ondblclick="toggleMaximize()">
+        <div class="pill" style="padding:3px 7px;"><span id="mdot-mic" class="dot"></span><span data-i18n="mic_short">Микр</span></div>
+        <div class="pill" style="padding:3px 7px;"><span id="mdot-sys" class="dot"></span><span data-i18n="sound_pill">Звук</span></div>
+        <div class="pill" style="padding:3px 7px;"><span id="mdot-copilot" class="dot"></span>Copilot</div>
+      </div>
+      <div class="actions" style="gap:5px;">
+        <button id="m-mute-mic" class="btn-glass" style="padding:5px 8px;font-size:11px;" data-i18n="mic_short" onclick="toggleMute('mic')">Микр</button>
+        <button class="btn-primary stop" style="padding:5px 11px;font-size:11.5px;" data-i18n="off" onclick="toggleEngine()">Выкл</button>
+      </div>
+    </div>
+    <div class="m-chat-wrap">
+      <div id="meeting-chat" class="m-chat" onscroll="syncChatDots()"></div>
+      <div id="m-dots" class="m-dots"></div>
+    </div>
+    <div id="m-copilot-card" class="m-copilot-card">
+      <div class="m-copilot-head">
+        <span>Copilot</span>
+        <button class="win-btn" style="width:18px;height:18px;font-size:10px;border-radius:5px;" onclick="document.getElementById('m-copilot-card').classList.remove('open')">✕</button>
+      </div>
+      <div id="m-copilot-body" class="m-copilot-body"></div>
+    </div>
+    <div class="m-input-row">
+      <input id="m-prompt" type="text" placeholder="Ввод" onkeydown="if(event.key==='Enter') askCopilotFromMeeting()" />
+      <button class="btn-glass" style="padding:6px 10px;" onclick="askCopilotFromMeeting()">✦</button>
+    </div>
+  </div>
+</div>
+
+<!-- Settings Modal -->
+<div id="settings-modal" class="modal-backdrop">
+  <div class="modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <h2 data-i18n="settings">Настройки</h2>
+      <button class="win-btn" onclick="closeSettings()">✕</button>
+    </div>
+    <div class="field"><label data-i18n="key1">Gemini API Ключ 1</label><input id="cfg-key1" type="password" placeholder="AIzaSy..." /></div>
+    <div class="field"><label data-i18n="key2">Gemini API Ключ 2 (резервный)</label><input id="cfg-key2" type="password" placeholder="AIzaSy..." /></div>
+    <div class="dev-grid">
+      <div class="field">
+        <label data-i18n="model_lbl">Модель перевода</label>
+        <select id="cfg-engine">
+          <option value="gemini-4-live-translate">gemini-4-live-translate (20k TPM)</option>
+          <option value="gemini-4-live">gemini-4-live (65k TPM)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label data-i18n="ui_lang_lbl">Язык интерфейса</label>
+        <select id="cfg-ui-lang" onchange="applyI18n(this.value)"></select>
+      </div>
+    </div>
+    <div class="dev-grid">
+      <div class="field"><label data-i18n="voice_mic">Ваш голос (в звонок)</label><select id="cfg-voice-mic"></select></div>
+      <div class="field"><label data-i18n="voice_sys">Голос собеседника (вам)</label><select id="cfg-voice-sys"></select></div>
+    </div>
+    <div class="dev-grid">
+      <div class="field"><label data-i18n="my_mic">Мой микрофон</label><select id="mic-in" onchange="saveLiveSettings()"></select></div>
+      <div class="field"><label style="display:flex;justify-content:space-between;"><span data-i18n="my_headphones">Мои наушники</span><a href="#" data-i18n="test" onclick="testOutput('sys-out');return false;" style="color:#fff;text-decoration:underline;font-size:10px;">Тест</a></label><select id="sys-out" onchange="saveLiveSettings()"></select></div>
+    </div>
+    <select id="mic-out" style="display:none;"></select>
+    <select id="sys-in" style="display:none;"></select>
+    <div class="field">
+      <label><span data-i18n="opacity">Прозрачность окна:</span> <span id="opacity-val">88%</span></label>
+      <input id="cfg-opacity" type="range" min="35" max="100" value="88" oninput="onOpacitySlide(this.value)" style="accent-color:#ffffff;cursor:pointer;" />
+    </div>
+    <div id="vbcable-box" class="actions" style="justify-content:space-between;display:none;">
+      <span id="vbcable-status" class="hint"></span>
+      <button id="btn-vbcable" class="btn-glass" data-i18n="install_driver" onclick="installVbCable()">Установить аудиомодуль</button>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+      <button class="btn-glass" data-i18n="cancel" onclick="closeSettings()">Отмена</button>
+      <button class="btn-primary" data-i18n="save" onclick="saveModalSettings()">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/*__I18N_JS__*/
+let _reqSeq = 1;
+const _pending = new Map();
+window.__vgResolve = function(id, data) {
+  const fn = _pending.get(id);
+  if (fn) { _pending.delete(id); fn(data); }
+};
+function ipcCall(cmd, args = {}) {
+  return new Promise((resolve) => {
+    const id = _reqSeq++;
+    _pending.set(id, resolve);
+    window.ipc.postMessage(JSON.stringify({ id, cmd, args }));
+  });
+}
+function ipcSend(cmd, args = {}) {
+  window.ipc.postMessage(JSON.stringify({ cmd, args }));
+}
+
+let STATE = { cfg: null, devices: null, running: false, history: [], voices: [], languages: [], os: "windows" };
+
+function tr(key) {
+  const lang = (STATE.cfg && STATE.cfg.ui_lang) || "ru";
+  const dict = (window.VG_I18N && window.VG_I18N[lang]) || (window.VG_I18N && window.VG_I18N.ru) || {};
+  return dict[key] || (window.VG_I18N && window.VG_I18N.ru && window.VG_I18N.ru[key]) || key;
+}
+
+function renderVoices() {
+  const micSel = document.getElementById("cfg-voice-mic");
+  const sysSel = document.getElementById("cfg-voice-sys");
+  if (!micSel || !sysSel || !STATE.voices.length) return;
+  const curMic = micSel.options.length ? micSel.value : (STATE.cfg && STATE.cfg.mic.voice) ?? "Puck";
+  const curSys = sysSel.options.length ? sysSel.value : (STATE.cfg && STATE.cfg.sys.voice) ?? "Aoede";
+  const mapped = STATE.voices.map(v => {
+    const key = v.id ? "voice_" + v.id : "voice_auto";
+    return { id: v.id, name: tr(key) || v.name };
+  });
+  fillSelect(micSel, mapped, "id", "name", curMic);
+  fillSelect(sysSel, mapped, "id", "name", curSys);
+}
+
+function applyI18n(lang) {
+  if (STATE.cfg) STATE.cfg.ui_lang = lang;
+  document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    el.textContent = tr(el.dataset.i18n);
+  });
+  const btn = document.getElementById("btn-toggle");
+  if (btn) btn.textContent = STATE.running ? tr("stop") : tr("start");
+  const mm = document.getElementById("btn-mute-mic");
+  if (mm && STATE.cfg) mm.textContent = STATE.cfg.mic.muted ? tr("mic_off") : tr("mic_on");
+  const mp = document.getElementById("m-prompt");
+  if (mp) mp.placeholder = tr("input_ph");
+  renderVoices();
+  renderHistory(STATE.history || []);
+}
+
+function fillSelect(el, items, valueKey, labelKey, selected) {
+  el.innerHTML = "";
+  for (const it of items) {
+    const opt = document.createElement("option");
+    opt.value = it[valueKey] ?? "";
+    opt.textContent = it[labelKey];
+    if (String(selected ?? "") === String(opt.value)) opt.selected = true;
+    el.appendChild(opt);
+  }
+}
+
+function applyDeviceLists(devices) {
+  STATE.devices = devices;
+  const pickValid = (saved, list, fallback) => {
+    if (saved && list.some(d => d.name === saved)) return saved;
+    return fallback;
+  };
+  const micIn = pickValid(STATE.cfg.mic.input_device, devices.mics, devices.default_mic);
+  let micOut = pickValid(STATE.cfg.mic.output_device, devices.outputs, devices.default_mic_out);
+  if (devices.has_virtual_cable && devices.default_mic_out && (!micOut || !/cable|vb-audio|virtual/i.test(micOut))) {
+    micOut = devices.default_mic_out;
+  }
+  let sysIn = pickValid(STATE.cfg.sys.input_device, devices.loopbacks, devices.default_loopback);
+  if (devices.has_second_cable && devices.default_loopback && (!sysIn || !/hi-fi|hifi/i.test(sysIn))) {
+    sysIn = devices.default_loopback;
+  } else if (sysIn && /cable|vb-audio|virtual/i.test(sysIn) && !/hi-fi|hifi/i.test(sysIn) && devices.default_loopback) {
+    sysIn = devices.default_loopback;
+  }
+  const sysOut = pickValid(STATE.cfg.sys.output_device, devices.outputs, devices.default_out);
+
+  fillSelect(document.getElementById("mic-in"), devices.mics, "name", "name", micIn);
+  fillSelect(document.getElementById("mic-out"), devices.outputs, "name", "name", micOut);
+  fillSelect(document.getElementById("sys-in"), devices.loopbacks, "name", "name", sysIn);
+  fillSelect(document.getElementById("sys-out"), devices.outputs, "name", "name", sysOut);
+  updateVbCableUi(devices.has_virtual_cable, devices.has_second_cable);
+}
+
+async function initApp() {
+  const data = await ipcCall("init");
+  STATE.cfg = data.config;
+
+  for (const id of ["mic-src", "mic-dst", "sys-src", "sys-dst"]) {
+    const ch = id.startsWith("mic") ? "mic" : "sys";
+    const key = id.endsWith("src") ? "src_lang" : "dst_lang";
+    fillSelect(document.getElementById(id), data.languages, "code", "name", STATE.cfg[ch][key]);
+  }
+  applyDeviceLists(data.devices);
+  STATE.voices = data.voices || [];
+  STATE.languages = data.languages || [];
+  STATE.os = data.os || "windows";
+  renderVoices();
+  fillSelect(document.getElementById("cfg-ui-lang"), data.languages, "code", "name", STATE.cfg.ui_lang || "ru");
+
+  document.getElementById("cfg-key1").value = (STATE.cfg.api_keys && STATE.cfg.api_keys[0]) || "";
+  document.getElementById("cfg-key2").value = (STATE.cfg.api_keys && STATE.cfg.api_keys[1]) || "";
+  document.getElementById("cfg-engine").value = STATE.cfg.engine || "gemini-4-live-translate";
+  const opPct = Math.round((STATE.cfg.opacity ?? 0.88) * 100);
+  document.getElementById("cfg-opacity").value = opPct;
+  document.getElementById("opacity-val").textContent = opPct + "%";
+
+  updateApiDots();
+  STATE.history = data.history || [];
+  applyI18n(STATE.cfg.ui_lang || "en");
+  document.body.classList.remove("booting");
+  if (!STATE.cfg.onboarded) {
+    openOnboarding();
+  } else if (!STATE.cfg.api_keys || !STATE.cfg.api_keys.some(k => k && k.trim())) {
+    openSettings();
+  }
+}
+
+function updateApiDots() {
+  const keys = (STATE.cfg && STATE.cfg.api_keys) || [];
+  const d1 = document.getElementById("dot-api1");
+  const d2 = document.getElementById("dot-api2");
+  if (d1) d1.className = "dot " + (keys[0] && keys[0].trim() ? "live" : "warn");
+  if (d2) d2.className = "dot " + (keys[1] && keys[1].trim() ? "live" : "warn");
+}
+
+function renderHistory(list) {
+  STATE.history = list;
+  const box = document.getElementById("history-list");
+  const cnt = document.getElementById("history-count");
+  if (!box) return;
+  if (cnt) cnt.textContent = list.length ? `${list.length} ${tr("saved_suffix")}` : tr("empty");
+  box.innerHTML = "";
+  if (!list.length) {
+    box.innerHTML = `<div class="hint" style="padding:10px 4px;">${tr("history_empty")}</div>`;
+    return;
+  }
+  for (const item of list) {
+    const row = document.createElement("div");
+    row.className = "hist-item";
+    row.onclick = () => ipcCall("open_archive", { id: item.id });
+    const left = document.createElement("div");
+    left.style.minWidth = "0"; left.style.flex = "1";
+    const t = document.createElement("div"); t.className = "hist-title"; t.textContent = item.title || tr("call_default");
+    const ts = Number(item.started_at || 0);
+    const dt = ts ? new Date(ts * 1000).toLocaleString(undefined, { day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit" }) : "";
+    const m = document.createElement("div"); m.className = "hist-meta"; m.textContent = `${dt} · ${(item.messages || []).length} ${tr("replies")}`;
+    left.appendChild(t); left.appendChild(m);
+    const del = document.createElement("button");
+    del.className = "win-btn"; del.style.width = "22px"; del.style.height = "22px"; del.style.fontSize = "10px";
+    del.textContent = "✕";
+    del.onclick = async (e) => {
+      e.stopPropagation();
+      const res = await ipcCall("delete_history", { id: item.id });
+      renderHistory((res && res.history) || []);
+    };
+    row.appendChild(left); row.appendChild(del);
+    box.appendChild(row);
+  }
+}
+
+function updateVbCableUi(has1, has2) {
+  const box = document.getElementById("vbcable-box");
+  const st = document.getElementById("vbcable-status");
+  const btn = document.getElementById("btn-vbcable");
+  if (has1 && has2) {
+    if (box) box.style.display = "none";
+  } else {
+    if (box) box.style.display = "flex";
+    st.textContent = "Требуется фоновый аудиодрайвер (установка 1 раз):";
+    btn.style.display = "inline-block";
+  }
+}
+
+async function installVbCable() {
+  await ipcCall("install_vbcable");
+  document.getElementById("vbcable-status").textContent = "Запущен установщик VB-Cable. Подтвердите установку в Windows и перезапустите.";
+}
+
+function collectConfig() {
+  const cfg = JSON.parse(JSON.stringify(STATE.cfg));
+  const strOrNull = (v) => (v ? v : null);
+  cfg.mic.src_lang = document.getElementById("mic-src").value;
+  cfg.mic.dst_lang = document.getElementById("mic-dst").value;
+  cfg.mic.input_device = strOrNull(document.getElementById("mic-in").value);
+  cfg.mic.output_device = strOrNull(document.getElementById("mic-out").value);
+  cfg.sys.src_lang = document.getElementById("sys-src").value;
+  cfg.sys.dst_lang = document.getElementById("sys-dst").value;
+  cfg.sys.input_device = strOrNull(document.getElementById("sys-in").value);
+  cfg.sys.output_device = strOrNull(document.getElementById("sys-out").value);
+  return cfg;
+}
+
+async function saveLiveSettings() {
+  const cfg = collectConfig();
+  STATE.cfg = await ipcCall("save_settings", cfg);
+  checkBtConflict();
+}
+
+function checkBtConflict() {
+  const micIn = document.getElementById("mic-in").value || "";
+  const sysOut = document.getElementById("sys-out").value || "";
+  const el = document.getElementById("err-banner");
+  if (/hands-free/i.test(micIn) && /stereo/i.test(sysOut)) {
+    el.textContent = "Внимание: Bluetooth-микрофон (Hands-Free) отключает Stereo-наушники в Windows. Выберите обычный микрофон ПК или выход Hands-Free.";
+    el.style.display = "block";
+  } else if (el.textContent.startsWith("Внимание: Bluetooth")) {
+    el.style.display = "none";
+  }
+}
+
+async function testOutput(selectId) {
+  const dev = document.getElementById(selectId).value;
+  await ipcCall("test_output", { device: dev });
+}
+
+function swapLang(ch) {
+  const s = document.getElementById(ch + "-src");
+  const d = document.getElementById(ch + "-dst");
+  const tmp = s.value; s.value = d.value; d.value = tmp;
+  saveLiveSettings();
+}
+
+async function toggleEngine() {
+  document.getElementById("err-banner").style.display = "none";
+  const btn = document.getElementById("btn-toggle");
+  if (!STATE.running) {
+    const mChat = document.getElementById("meeting-chat");
+    const mDots = document.getElementById("m-dots");
+    const mCard = document.getElementById("m-copilot-card");
+    const mBody = document.getElementById("m-copilot-body");
+    if (mChat) mChat.innerHTML = "";
+    if (mDots) mDots.innerHTML = "";
+    if (mCard) mCard.classList.remove("open");
+    if (mBody) mBody.textContent = "";
+    await saveLiveSettings();
+    const res = await ipcCall("start_engine");
+    if (res && res.ok) {
+      STATE.running = true;
+      btn.textContent = tr("stop");
+      btn.classList.add("stop");
+      document.body.classList.add("meeting-mode");
+      await ipcCall("set_window_mode", { mode: "meeting" });
+    }
+  } else {
+    await ipcCall("stop_engine");
+    STATE.running = false;
+    btn.textContent = tr("start");
+    btn.classList.remove("stop");
+    document.body.classList.remove("meeting-mode");
+    await ipcCall("set_window_mode", { mode: "normal" });
+  }
+}
+
+async function toggleMute(ch) {
+  STATE.cfg[ch].muted = !STATE.cfg[ch].muted;
+  const btn = document.getElementById("btn-mute-" + ch);
+  if (ch === "mic") {
+    btn.textContent = STATE.cfg[ch].muted ? tr("mic_off") : tr("mic_on");
+  }
+  btn.classList.toggle("active", STATE.cfg[ch].muted);
+  if (ch === "mic") {
+    const mb = document.getElementById("m-mute-mic");
+    if (mb) mb.classList.toggle("active", STATE.cfg[ch].muted);
+  }
+  await ipcCall("set_muted", { channel: ch, muted: STATE.cfg[ch].muted });
+  await saveLiveSettings();
+}
+
+async function togglePin() {
+  STATE.cfg.always_on_top = !STATE.cfg.always_on_top;
+  document.getElementById("btn-pin").classList.toggle("active", STATE.cfg.always_on_top);
+  await ipcCall("set_always_on_top", { flag: STATE.cfg.always_on_top });
+  await saveLiveSettings();
+}
+
+async function toggleMaximize() {
+  const res = await ipcCall("toggle_maximize");
+  document.getElementById("btn-max").textContent = res && res.maximized ? "❐" : "□";
+}
+
+function onOpacitySlide(val) {
+  const pct = Number(val);
+  document.getElementById("opacity-val").textContent = pct + "%";
+  const op = pct / 100;
+  if (STATE.cfg) STATE.cfg.opacity = op;
+  ipcSend("set_opacity", { opacity: op });
+}
+
+function askCopilot() {
+  const inp = document.getElementById("copilot-prompt");
+  const txt = inp.value; inp.value = "";
+  ipcCall("ask_copilot", { prompt: txt });
+}
+
+function askCopilotFromMeeting() {
+  const inp = document.getElementById("m-prompt");
+  const txt = inp.value.trim(); inp.value = "";
+  const chat = document.getElementById("meeting-chat");
+  const ctxLines = chat ? Array.from(chat.children).slice(-14).map((m) => {
+    const who = m.classList.contains("mic") ? "[Я]" : "[Собеседник]";
+    const body = m.querySelector(".msg-body");
+    return body ? `${who}: ${body.textContent.trim()}` : "";
+  }).filter(Boolean).join("\n") : "";
+  const card = document.getElementById("m-copilot-card");
+  const body = document.getElementById("m-copilot-body");
+  if (card && body) {
+    card.classList.add("open");
+    body.textContent = "Думаю...";
+  }
+  ipcCall("ask_copilot", { prompt: txt, context: ctxLines });
+}
+
+function syncChatDots() {
+  const chat = document.getElementById("meeting-chat");
+  const dotsWrap = document.getElementById("m-dots");
+  if (!chat || !dotsWrap) return;
+  const msgs = Array.from(chat.children);
+  const tail = msgs.slice(-18);
+  if (dotsWrap.children.length !== tail.length) {
+    dotsWrap.innerHTML = "";
+    tail.forEach((m) => {
+      const d = document.createElement("div");
+      d.className = "m-dot";
+      d.onclick = () => m.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      dotsWrap.appendChild(d);
+    });
+  }
+  const viewTop = chat.scrollTop;
+  const viewBot = viewTop + chat.clientHeight;
+  tail.forEach((m, i) => {
+    const top = m.offsetTop;
+    const vis = top >= viewTop - 20 && top <= viewBot;
+    if (dotsWrap.children[i]) dotsWrap.children[i].classList.toggle("active", vis);
+  });
+}
+
+function appendMeetingMsg(cls, label, text) {
+  const chat = document.getElementById("meeting-chat");
+  if (!chat) return;
+  const el = document.createElement("div");
+  el.className = "msg " + cls;
+  const meta = document.createElement("div"); meta.className = "msg-meta"; meta.textContent = label;
+  const body = document.createElement("div"); body.className = "msg-body"; body.textContent = text;
+  el.appendChild(meta); el.appendChild(body);
+  chat.appendChild(el);
+  while (chat.children.length > 50) chat.removeChild(chat.firstChild);
+  chat.scrollTop = chat.scrollHeight;
+  syncChatDots();
+}
+
+function openSettings() { document.getElementById("settings-modal").classList.add("open"); }
+function closeSettings() { document.getElementById("settings-modal").classList.remove("open"); }
+
+function renderObLanguages() {
+  const grid = document.getElementById("ob-lang-grid");
+  if (!grid) return;
+  grid.innerHTML = "";
+  const cur = (STATE.cfg && STATE.cfg.ui_lang) || "ru";
+  for (const l of (STATE.languages || [])) {
+    const b = document.createElement("button");
+    b.className = l.code === cur ? "btn-primary" : "btn-glass";
+    b.style.padding = "7px 8px";
+    b.style.fontSize = "11px";
+    b.textContent = l.name;
+    b.onclick = () => {
+      if (STATE.cfg) {
+        STATE.cfg.ui_lang = l.code;
+        STATE.cfg.copilot_lang = l.code;
+      }
+      const sel = document.getElementById("cfg-ui-lang");
+      if (sel) sel.value = l.code;
+      applyI18n(l.code);
+      renderObLanguages();
+      updateObDriverUi();
+    };
+    grid.appendChild(b);
+  }
+}
+
+function updateObDriverUi() {
+  const badge = document.getElementById("ob-os-badge");
+  const st = document.getElementById("ob-drv-status");
+  const btn = document.getElementById("ob-btn-install");
+  if (!st || !STATE.devices) return;
+  const osLabel = STATE.os === "macos" ? "macOS · BlackHole" : (STATE.os === "linux" ? "Linux · PipeWire/PulseAudio" : "Windows · VB-Cable");
+  if (badge) badge.textContent = osLabel;
+  const ok = STATE.devices.has_virtual_cable && STATE.devices.has_second_cable;
+  st.textContent = ok ? tr("ob_driver_ok") : tr("ob_driver_missing");
+  st.style.color = ok ? "#4ade80" : "#e2e8f0";
+  if (btn) btn.style.display = ok ? "none" : "inline-flex";
+}
+
+function openOnboarding() {
+  renderObLanguages();
+  updateObDriverUi();
+  const k1 = document.getElementById("ob-key1");
+  if (k1 && STATE.cfg && STATE.cfg.api_keys && STATE.cfg.api_keys[0]) k1.value = STATE.cfg.api_keys[0];
+  obGoStep(1);
+  document.body.classList.add("onboarding-mode");
+}
+
+function obGoStep(step) {
+  document.getElementById("ob-step1").style.display = step === 1 ? "flex" : "none";
+  document.getElementById("ob-step2").style.display = step === 2 ? "flex" : "none";
+  if (step === 2) updateObDriverUi();
+}
+
+async function obInstallDriver() {
+  const st = document.getElementById("ob-drv-status");
+  const btn = document.getElementById("ob-btn-install");
+  if (st) st.textContent = tr("driver_wait");
+  if (btn) btn.disabled = true;
+  await ipcCall("install_vbcable");
+}
+
+async function obRefreshDevices() {
+  const res = await ipcCall("refresh_devices");
+  if (res && res.devices) {
+    applyDeviceLists(res.devices);
+    updateObDriverUi();
+  }
+}
+
+async function obFinish() {
+  const cfg = collectConfig();
+  const obKey = (document.getElementById("ob-key1").value || "").trim();
+  if (obKey) {
+    cfg.api_keys[0] = obKey;
+    document.getElementById("cfg-key1").value = obKey;
+  }
+  cfg.onboarded = true;
+  cfg.copilot_lang = cfg.ui_lang;
+  STATE.cfg = await ipcCall("save_settings", cfg);
+  updateApiDots();
+  document.body.classList.remove("onboarding-mode");
+}
+
+async function saveModalSettings() {
+  const cfg = collectConfig();
+  cfg.api_keys = [document.getElementById("cfg-key1").value.trim(), document.getElementById("cfg-key2").value.trim()];
+  cfg.engine = document.getElementById("cfg-engine").value;
+  cfg.ui_lang = document.getElementById("cfg-ui-lang").value;
+  cfg.copilot_lang = cfg.ui_lang;
+  cfg.mic.voice = document.getElementById("cfg-voice-mic").value;
+  cfg.sys.voice = document.getElementById("cfg-voice-sys").value;
+  cfg.opacity = Number(document.getElementById("cfg-opacity").value) / 100;
+  STATE.cfg = await ipcCall("save_settings", cfg);
+  applyI18n(STATE.cfg.ui_lang || "ru");
+  updateApiDots();
+  closeSettings();
+}
+
+function setDot(id, state) {
+  const d = document.getElementById(id);
+  if (!d) return;
+  d.className = "dot";
+  if (state.startsWith("live") || state.startsWith("ready") || state === "armed") d.classList.add("live");
+  else if (state.includes("connect") || state === "handoff" || state === "single-key") d.classList.add("warn");
+  else if (state === "no_device" || state === "error") d.classList.add("err");
+}
+
+function updateMeters(levels) {
+  const m = Math.round((levels.mic || 0) * 100);
+  const s = Math.round((levels.sys || 0) * 100);
+  document.getElementById("meter-mic").style.width = m + "%";
+  document.getElementById("meter-sys").style.width = s + "%";
+  const mt = document.getElementById("lvl-txt-mic");
+  const st = document.getElementById("lvl-txt-sys");
+  if (mt) mt.textContent = m > 3 ? tr("signal") : tr("silence");
+  if (st) st.textContent = s > 3 ? tr("signal") : tr("silence");
+}
+
+window.onVoiceGlassEvent = function(ev, payload) {
+  if (ev === "preview_levels") {
+    updateMeters(payload);
+  } else if (ev === "status") {
+    STATE.running = !!payload.running;
+    setDot("mdot-mic", payload.ws.mic || "idle");
+    setDot("mdot-sys", payload.ws.sys || "idle");
+    setDot("mdot-copilot", payload.ws.copilot || "idle");
+    updateMeters(payload.levels || {});
+  } else if (ev === "devices_updated") {
+    const btn = document.getElementById("ob-btn-install");
+    if (btn) btn.disabled = false;
+    if (payload.devices) {
+      applyDeviceLists(payload.devices);
+      updateObDriverUi();
+    }
+  } else if (ev === "history_updated") {
+    renderHistory(payload.history || []);
+  } else if (ev === "transcript") {
+    if (payload.kind === "out") {
+      const mChat = document.getElementById("meeting-chat");
+      const lastM = mChat && mChat.lastElementChild;
+      const mKey = payload.channel + "-out";
+      if (lastM && lastM.dataset.mkey === mKey) {
+        lastM.querySelector(".msg-body").textContent += payload.text;
+        mChat.scrollTop = mChat.scrollHeight;
+        syncChatDots();
+      } else {
+        appendMeetingMsg(payload.channel, payload.channel === "mic" ? tr("you_tr") : tr("partner_tr"), payload.text);
+        if (mChat && mChat.lastElementChild) mChat.lastElementChild.dataset.mkey = mKey;
+      }
+    }
+  } else if (ev === "copilot") {
+    const txt = payload.state === "thinking" ? tr("thinking") : (payload.text || "...");
+    const card = document.getElementById("m-copilot-card");
+    const body = document.getElementById("m-copilot-body");
+    if (card && body) {
+      card.classList.add("open");
+      body.textContent = txt;
+      card.scrollTop = card.scrollHeight;
+    }
+  } else if (ev === "devices_updated") {
+    if (payload.devices) {
+      applyDeviceLists(payload.devices);
+      saveLiveSettings();
+    }
+  } else if (ev === "error") {
+    const el = document.getElementById("err-banner");
+    el.textContent = payload.message || "Ошибка";
+    el.style.display = "block";
+  }
+};
+
+window.addEventListener("DOMContentLoaded", initApp);
+</script>
+</body>
+</html>
