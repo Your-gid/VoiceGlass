@@ -26,7 +26,7 @@ window.VG_I18N = {
     ob_driver_missing: "Для подмены микрофона и перехвата звука звонка нужен виртуальный аудиодрайвер.",
     ob_install_btn: "Установить аудиодрайвер", ob_refresh: "Проверить",
     ob_key_opt: "Gemini API Ключ (можно добавить позже)", ob_finish: "Готово — открыть VoiceGlass",
-    tr_mic_tog: "Мой перевод", tr_sys_tog: "Перевод собес."
+    tr_mic_tog: "Мой перевод", tr_sys_tog: "Перевод собеседника"
   },
   en: {
     start: "Start", stop: "Stop", off: "Off", settings: "Settings",
@@ -55,7 +55,7 @@ window.VG_I18N = {
     ob_driver_missing: "A virtual audio driver is required to route your translated voice and call audio.",
     ob_install_btn: "Install Audio Driver", ob_refresh: "Re-check",
     ob_key_opt: "Gemini API Key (optional, can add later)", ob_finish: "Finish & Open VoiceGlass",
-    tr_mic_tog: "My voice tr.", tr_sys_tog: "Peer tr."
+    tr_mic_tog: "My translation", tr_sys_tog: "Speaker translation"
   },
   es: {
     start: "Iniciar", stop: "Detener", off: "Apagar", settings: "Ajustes",
@@ -84,7 +84,7 @@ window.VG_I18N = {
     ob_driver_missing: "Se necesita un controlador de audio virtual para enrutar tu voz traducida y el audio de la llamada.",
     ob_install_btn: "Instalar controlador", ob_refresh: "Comprobar",
     ob_key_opt: "Clave API de Gemini (opcional, puedes añadirla luego)", ob_finish: "Listo — abrir VoiceGlass",
-    tr_mic_tog: "Mi trad.", tr_sys_tog: "Trad. otro"
+    tr_mic_tog: "Mi traducción", tr_sys_tog: "Trad. interlocutor"
   },
   de: {
     start: "Starten", stop: "Stoppen", off: "Aus", settings: "Einstellungen",
@@ -113,7 +113,7 @@ window.VG_I18N = {
     ob_driver_missing: "Für die Stimmumleitung und Anrufaufnahme wird ein virtueller Audiotreiber benötigt.",
     ob_install_btn: "Audiotreiber installieren", ob_refresh: "Prüfen",
     ob_key_opt: "Gemini API-Schlüssel (optional, später möglich)", ob_finish: "Fertig — VoiceGlass öffnen",
-    tr_mic_tog: "Meine Übers.", tr_sys_tog: "Partner-Übers."
+    tr_mic_tog: "Meine Übersetzung", tr_sys_tog: "Partner-Übersetzung"
   },
   fr: {
     start: "Démarrer", stop: "Arrêter", off: "Arrêt", settings: "Paramètres",
@@ -142,7 +142,7 @@ window.VG_I18N = {
     ob_driver_missing: "Un pilote audio virtuel est requis pour acheminer votre voix traduite et l'audio de l'appel.",
     ob_install_btn: "Installer le pilote audio", ob_refresh: "Vérifier",
     ob_key_opt: "Clé API Gemini (optionnel, modifiable plus tard)", ob_finish: "Terminer — ouvrir VoiceGlass",
-    tr_mic_tog: "Ma trad.", tr_sys_tog: "Trad. autre"
+    tr_mic_tog: "Ma traduction", tr_sys_tog: "Trad. interlocuteur"
   },
   it: {
     start: "Avvia", stop: "Ferma", off: "Fine", settings: "Impostazioni",
@@ -171,7 +171,7 @@ window.VG_I18N = {
     ob_driver_missing: "È necessario un driver audio virtuale per instradare la voce tradotta e l'audio della chiamata.",
     ob_install_btn: "Installa driver audio", ob_refresh: "Verifica",
     ob_key_opt: "Chiave API Gemini (opzionale, anche dopo)", ob_finish: "Fine — apri VoiceGlass",
-    tr_mic_tog: "Mia trad.", tr_sys_tog: "Trad. altro"
+    tr_mic_tog: "Mia traduzione", tr_sys_tog: "Trad. interlocutore"
   },
   pt: {
     start: "Iniciar", stop: "Parar", off: "Desligar", settings: "Configurações",
@@ -200,7 +200,7 @@ window.VG_I18N = {
     ob_driver_missing: "Um driver de áudio virtual é necessário para rotear sua voz traduzida e o áudio da chamada.",
     ob_install_btn: "Instalar driver de áudio", ob_refresh: "Verificar",
     ob_key_opt: "Chave API Gemini (opcional, pode adicionar depois)", ob_finish: "Concluir — abrir VoiceGlass",
-    tr_mic_tog: "Minha trad.", tr_sys_tog: "Trad. outro"
+    tr_mic_tog: "Minha tradução", tr_sys_tog: "Trad. interlocutor"
   },
   zh: {
     start: "开始", stop: "停止", off: "关闭", settings: "设置",
@@ -316,7 +316,7 @@ window.VG_I18N = {
     ob_driver_missing: "Для підміни мікрофона та перехоплення звуку дзвінка потрібен віртуальний аудіодрайвер.",
     ob_install_btn: "Встановити аудіодрайвер", ob_refresh: "Перевірити",
     ob_key_opt: "Gemini API Ключ (можна додати пізніше)", ob_finish: "Готово — відкрити VoiceGlass",
-    tr_mic_tog: "Мій переклад", tr_sys_tog: "Перекл. співр."
+    tr_mic_tog: "Мій переклад", tr_sys_tog: "Переклад співрозмовника"
   },
   tr: {
     start: "Başlat", stop: "Durdur", off: "Kapat", settings: "Ayarlar",
@@ -345,7 +345,7 @@ window.VG_I18N = {
     ob_driver_missing: "Çevrilen sesinizi ve arama sesini yönlendirmek için sanal ses sürücüsü gerekir.",
     ob_install_btn: "Ses Sürücüsünü Kur", ob_refresh: "Tekrar Kontrol Et",
     ob_key_opt: "Gemini API Anahtarı (isteğe bağlı, sonra eklenebilir)", ob_finish: "Bitir — VoiceGlass'ı Aç",
-    tr_mic_tog: "Çevirim", tr_sys_tog: "Karşı çeviri"
+    tr_mic_tog: "Benim çevirim", tr_sys_tog: "Karşı taraf çevirisi"
   },
   pl: {
     start: "Start", stop: "Stop", off: "Wyłącz", settings: "Ustawienia",
@@ -374,7 +374,7 @@ window.VG_I18N = {
     ob_driver_missing: "Do przekierowania tłumaczonego głosu i dźwięku rozmowy potrzebny jest wirtualny sterownik audio.",
     ob_install_btn: "Zainstaluj sterownik audio", ob_refresh: "Sprawdź",
     ob_key_opt: "Klucz API Gemini (opcjonalnie, można dodać później)", ob_finish: "Gotowe — otwórz VoiceGlass",
-    tr_mic_tog: "Mój tł.", tr_sys_tog: "Tł. rozm."
+    tr_mic_tog: "Moje tłumaczenie", tr_sys_tog: "Tłumaczenie rozmówcy"
   },
   ar: {
     start: "بدء", stop: "إيقاف", off: "إنهاء", settings: "الإعدادات",

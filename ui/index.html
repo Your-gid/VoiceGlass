@@ -435,7 +435,7 @@
       <label class="tog-lbl">
         <input id="tog-tr-sys" type="checkbox" checked onchange="toggleTranslateVoice('sys', this.checked)" />
         <span class="tog-sw"></span>
-        <span data-i18n="tr_sys_tog">Перевод собес.</span>
+        <span data-i18n="tr_sys_tog">Перевод собеседника</span>
       </label>
     </div>
     <div class="m-chat-wrap">
@@ -872,8 +872,28 @@ function appendMeetingMsg(cls, label, text) {
   syncChatDots();
 }
 
-function openSettings() { document.getElementById("settings-modal").classList.add("open"); }
-function closeSettings() { document.getElementById("settings-modal").classList.remove("open"); }
+let _devPollTimer = null;
+
+async function refreshDevicesList() {
+  const res = await ipcCall("refresh_devices");
+  if (res && res.devices) {
+    applyDeviceLists(res.devices);
+  }
+}
+
+function openSettings() {
+  document.getElementById("settings-modal").classList.add("open");
+  refreshDevicesList();
+  if (_devPollTimer) clearInterval(_devPollTimer);
+  _devPollTimer = setInterval(refreshDevicesList, 2500);
+}
+function closeSettings() {
+  document.getElementById("settings-modal").classList.remove("open");
+  if (_devPollTimer) {
+    clearInterval(_devPollTimer);
+    _devPollTimer = null;
+  }
+}
 
 function renderObLanguages() {
   const grid = document.getElementById("ob-lang-grid");

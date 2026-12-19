@@ -31,6 +31,7 @@ pub struct EngineController {
     transcript_log: Arc<Mutex<Vec<String>>>,
     call_messages: Arc<Mutex<Vec<CallMessage>>>,
     call_title: Arc<Mutex<String>>,
+    spoken_lang: Arc<Mutex<String>>,
     copilot_tx: Arc<Mutex<Option<mpsc::UnboundedSender<String>>>>,
     stop_tx: Arc<Mutex<Option<tokio::sync::watch::Sender<bool>>>>,
     emit: EventEmitter,
@@ -55,6 +56,7 @@ impl EngineController {
             transcript_log: Arc::new(Mutex::new(Vec::new())),
             call_messages: Arc::new(Mutex::new(Vec::new())),
             call_title: Arc::new(Mutex::new(String::new())),
+            spoken_lang: Arc::new(Mutex::new("ru".into())),
             copilot_tx: Arc::new(Mutex::new(None)),
             stop_tx: Arc::new(Mutex::new(None)),
             emit,
@@ -103,15 +105,23 @@ impl EngineController {
         if ctx_str.trim().is_empty() && !fallback_ctx.trim().is_empty() {
             ctx_str = fallback_ctx.trim().to_string();
         }
-        let q = if prompt.trim().is_empty() {
-            "На основе последних реплик диалога дай короткую, точную подсказку или готовый вариант ответа (2-3 предложения)."
+        let sp_lang = self.spoken_lang.lock().unwrap().clone();
+        let full = if prompt.trim().is_empty() {
+            let ask_line = format!(
+                "Язык моей речи: {sp_lang}. Напиши ТОЛЬКО готовую фразу (1-3 предложения) от первого лица на языке {sp_lang}, которую я могу сразу произнести вслух в ответ. БЕЗ вводных слов, БЕЗ советов, БЕЗ пояснений и БЕЗ кавычек — только сама речь."
+            );
+            if ctx_str.is_empty() {
+                ask_line
+            } else {
+                format!("Контекст звонка:\n{ctx_str}\n\n{ask_line}")
+            }
         } else {
-            prompt.trim()
-        };
-        let full = if ctx_str.is_empty() {
-            q.to_string()
-        } else {
-            format!("Контекст звонка:\n{ctx_str}\n\nЗапрос: {q}")
+            let q = prompt.trim();
+            if ctx_str.is_empty() {
+                format!("Язык моей речи: {sp_lang}.\nЗапрос: {q}")
+            } else {
+                format!("Язык моей речи: {sp_lang}.\nКонтекст звонка:\n{ctx_str}\n\nЗапрос: {q}")
+            }
         };
         log_live(&format!("[COPILOT ASK] len={} ctx_len={}", full.len(), ctx_str.len()));
         if let Some(tx) = self.copilot_tx.lock().unwrap().as_ref() {
@@ -143,6 +153,7 @@ impl EngineController {
             cfg.mic.src_lang.to_uppercase(),
             cfg.mic.dst_lang.to_uppercase()
         );
+        *self.spoken_lang.lock().unwrap() = cfg.mic.src_lang.clone();
 
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
         *self.stop_tx.lock().unwrap() = Some(stop_tx);
@@ -238,12 +249,13 @@ impl EngineController {
                 if cfg.copilot_enabled {
                     let keys_c = keys.clone();
                     let lang = cfg.copilot_lang.clone();
+                    let sp_lang = cfg.mic.src_lang.clone();
                     let running_c = running.clone();
                     let ws_c = ws_status.clone();
                     let emit_c = emit.clone();
                     let stop_rx_c = stop_rx.clone();
                     handles.push(tokio::spawn(async move {
-                        run_copilot(keys_c, lang, cp_rx, running_c, ws_c, emit_c, stop_rx_c).await;
+                        run_copilot(keys_c, lang, sp_lang, cp_rx, running_c, ws_c, emit_c, stop_rx_c).await;
                     }));
                 }
 
@@ -673,6 +685,7 @@ fn push_log(
 async fn run_copilot(
     keys: Vec<String>,
     lang: String,
+    spoken_lang: String,
     mut rx: mpsc::UnboundedReceiver<String>,
     running: Arc<AtomicBool>,
     ws_status: Arc<Mutex<WsStatus>>,
@@ -715,7 +728,10 @@ async fn run_copilot(
                 "systemInstruction": {
                     "parts": [{
                         "text": format!(
-                            "Ты — скрытый Copilot-ассистент пользователя на живом созвоне (работаешь в отдельном сеансе). Твоя ЕДИНСТВЕННАЯ задача — анализировать диалог между [Я] (пользователь) и [Собеседник] и давать пользователю точные подсказки, факты, аргументы или готовые формулировки ответа от первого лица. Не переводи реплики, не здоровайся и не веди отвлечённый диалог. Отвечай строго по делу на языке {lang} (1-4 предложения)."
+                            "Ты — скрытый Copilot-ассистент пользователя на живом созвоне. Пользователь говорит на языке '{spoken_lang}' (приложение само переводит его речь собеседнику).\n\
+                            Правила:\n\
+                            1) Когда пользователь просит подсказку ответа (без своего вопроса), выдавай ТОЛЬКО готовую реплику от первого лица на языке '{spoken_lang}', которую можно сразу прочитать вслух (1-3 предложения). ЗАПРЕЩЕНО писать вводные слова, советы вроде 'Ответь на английском' или 'Можешь сказать:', пояснения и кавычки.\n\
+                            2) Когда пользователь задаёт конкретный вопрос, отвечай на него как обычный ассистент по делу на языке '{lang}' (1-4 предложения), опираясь на контекст звонка."
                         )
                     }]
                 }
