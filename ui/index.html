@@ -821,7 +821,7 @@ function askCopilotFromMeeting() {
   const txt = inp.value.trim(); inp.value = "";
   const chat = document.getElementById("meeting-chat");
   const ctxLines = chat ? Array.from(chat.children).slice(-14).map((m) => {
-    const who = m.classList.contains("mic") ? "[Я]" : "[Собеседник]";
+    const who = m.classList.contains("mic") ? "[Me]" : "[Speaker]";
     const body = m.querySelector(".msg-body");
     return body ? `${who}: ${body.textContent.trim()}` : "";
   }).filter(Boolean).join("\n") : "";
@@ -829,7 +829,7 @@ function askCopilotFromMeeting() {
   const body = document.getElementById("m-copilot-body");
   if (card && body) {
     card.classList.add("open");
-    body.textContent = "Думаю...";
+    body.textContent = tr("thinking");
   }
   ipcCall("ask_copilot", { prompt: txt, context: ctxLines });
 }

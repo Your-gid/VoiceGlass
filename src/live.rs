@@ -108,19 +108,19 @@ impl EngineController {
         let sp_lang = self.spoken_lang.lock().unwrap().clone();
         let full = if prompt.trim().is_empty() {
             let ask_line = format!(
-                "Язык моей речи: {sp_lang}. Напиши ТОЛЬКО готовую фразу (1-3 предложения) от первого лица на языке {sp_lang}, которую я могу сразу произнести вслух в ответ. БЕЗ вводных слов, БЕЗ советов, БЕЗ пояснений и БЕЗ кавычек — только сама речь."
+                "Reply language: {sp_lang}. Output ONLY a ready-to-say first-person reply (1-3 sentences) in {sp_lang}. No intros, no advice, no quotes."
             );
             if ctx_str.is_empty() {
                 ask_line
             } else {
-                format!("Контекст звонка:\n{ctx_str}\n\n{ask_line}")
+                format!("Context:\n{ctx_str}\n\n{ask_line}")
             }
         } else {
             let q = prompt.trim();
             if ctx_str.is_empty() {
-                format!("Язык моей речи: {sp_lang}.\nЗапрос: {q}")
+                format!("User speech lang: {sp_lang}.\nQuestion: {q}")
             } else {
-                format!("Язык моей речи: {sp_lang}.\nКонтекст звонка:\n{ctx_str}\n\nЗапрос: {q}")
+                format!("User speech lang: {sp_lang}.\nContext:\n{ctx_str}\n\nQuestion: {q}")
             }
         };
         log_live(&format!("[COPILOT ASK] len={} ctx_len={}", full.len(), ctx_str.len()));
@@ -656,7 +656,7 @@ fn push_log(
     if kind != "out" {
         return;
     }
-    let who = if ch == "mic" { "[Я]: " } else { "[Собеседник]: " };
+    let who = if ch == "mic" { "[Me]: " } else { "[Speaker]: " };
     {
         let mut guard = log.lock().unwrap();
         if let Some(last) = guard.last_mut() {
@@ -677,7 +677,7 @@ fn push_log(
     if auto_ask && clean.contains('?') {
         if let Some(tx) = copilot_tx.lock().unwrap().as_ref() {
             let ctx = log.lock().unwrap().iter().rev().take(10).cloned().collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
-            let _ = tx.send(format!("Контекст звонка:\n{ctx}\n\nСобеседник задал вопрос. Подскажи краткий точный ответ для меня (1-3 предложения)."));
+            let _ = tx.send(format!("Context:\n{ctx}\n\nThe speaker asked a question. Output ONLY a short ready-to-say first-person reply (1-2 sentences)."));
         }
     }
 }
@@ -728,10 +728,9 @@ async fn run_copilot(
                 "systemInstruction": {
                     "parts": [{
                         "text": format!(
-                            "Ты — скрытый Copilot-ассистент пользователя на живом созвоне. Пользователь говорит на языке '{spoken_lang}' (приложение само переводит его речь собеседнику).\n\
-                            Правила:\n\
-                            1) Когда пользователь просит подсказку ответа (без своего вопроса), выдавай ТОЛЬКО готовую реплику от первого лица на языке '{spoken_lang}', которую можно сразу прочитать вслух (1-3 предложения). ЗАПРЕЩЕНО писать вводные слова, советы вроде 'Ответь на английском' или 'Можешь сказать:', пояснения и кавычки.\n\
-                            2) Когда пользователь задаёт конкретный вопрос, отвечай на него как обычный ассистент по делу на языке '{lang}' (1-4 предложения), опираясь на контекст звонка."
+                            "You are a hidden live-call Copilot. The user speaks '{spoken_lang}' (the app auto-translates their speech).\n\
+                            1) If asked for a reply suggestion (no specific question), output ONLY ready-to-say first-person words in '{spoken_lang}' (1-3 sentences). No intros, advice, labels, or quotes.\n\
+                            2) If the user asks a question, answer concisely in '{lang}' (1-4 sentences) using the call context."
                         )
                     }]
                 }
@@ -826,7 +825,7 @@ pub fn ask_archive_ai(api_key: String, transcript: String, question: String, emi
                     "outputAudioTranscription": {},
                     "systemInstruction": {
                         "parts": [{
-                            "text": "Ты — аналитик прошедшего созвона. Отвечай строго по тексту разговора, помогай выделить главное, договорённости, задачи и детали. Отвечай на русском, чётко и структурированно."
+                            "text": "You are a call transcript analyst. Answer strictly from the provided transcript (key points, decisions, action items, details). Reply concisely in the same language as the user's question."
                         }]
                     }
                 }
@@ -836,7 +835,7 @@ pub fn ask_archive_ai(api_key: String, transcript: String, question: String, emi
                 return;
             }
             let _ = read.next().await;
-            let prompt = format!("Транскрипт прошедшего разговора:\n{transcript}\n\nВопрос пользователя: {question}");
+            let prompt = format!("Transcript:\n{transcript}\n\nQuestion: {question}");
             let msg = json!({ "realtimeInput": { "text": prompt } });
             if write.send(Message::Text(msg.to_string().into())).await.is_err() {
                 emit("archive_ai", json!({ "state": "done", "text": "Ошибка отправки вопроса." }));
