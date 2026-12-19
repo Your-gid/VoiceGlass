@@ -13,7 +13,7 @@ pub fn now_ms() -> u64 {
 
 pub const TARGET_IN_RATE: u32 = 16000;
 pub const TARGET_OUT_RATE: u32 = 24000;
-pub const IN_CHUNK_BYTES: usize = 1280; // 40ms of 16kHz 16-bit mono PCM for ultra-low latency
+pub const IN_CHUNK_BYTES: usize = 640; // 20ms of 16kHz 16-bit mono PCM for instant response
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AudioDeviceInfo {
@@ -218,6 +218,7 @@ pub fn start_capture(
     duck_until_ms: Arc<AtomicU64>,
     level_out: Arc<Mutex<f32>>,
     tx: mpsc::Sender<Vec<u8>>,
+    passthrough: Option<(Arc<PlaybackHandle>, Arc<AtomicBool>)>,
 ) -> Result<CaptureHandle, String> {
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
     let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
@@ -254,7 +255,7 @@ pub fn start_capture(
             let mut pcm_bytes: Vec<u8> = Vec::with_capacity(IN_CHUNK_BYTES * 4);
             let mut mono_buf: Vec<f32> = Vec::with_capacity(2048);
             let mut resampled: Vec<f32> = Vec::with_capacity(2048);
-            let noise_floor: f32 = if is_loopback { 0.0015 } else { 0.004 };
+            let noise_floor: f32 = if is_loopback { 0.0015 } else { 0.0025 };
 
             let mut handle_mono = move |mono: &[f32]| {
                 if muted.load(Ordering::Relaxed) {
@@ -288,6 +289,11 @@ pub fn start_capture(
                 }
                 while pcm_bytes.len() >= IN_CHUNK_BYTES {
                     let chunk: Vec<u8> = pcm_bytes.drain(..IN_CHUNK_BYTES).collect();
+                    if let Some((pb_ref, tr_flag)) = &passthrough {
+                        if !tr_flag.load(Ordering::Relaxed) {
+                            pb_ref.push_16k_pcm(&chunk);
+                        }
+                    }
                     let _ = tx.try_send(chunk);
                 }
             };
@@ -405,7 +411,8 @@ pub fn start_playback(device_name: Option<&str>) -> Result<PlaybackHandle, Strin
             let q_clone = queue.clone();
             let resampler = Arc::new(Mutex::new(ContinuousResampler::new(TARGET_OUT_RATE, dst_rate)));
             let resampler_16k = Arc::new(Mutex::new(ContinuousResampler::new(TARGET_IN_RATE, dst_rate)));
-            let prebuffer_len = (dst_rate as usize * 45) / 1000;
+            let prebuffer_len = (dst_rate as usize * 10) / 1000;
+            eprintln!("[Playback] dev={dev_owned:?} rate={dst_rate} ch={channels} fmt={fmt:?}");
             let mut buffering = true;
             let mut last_sample = 0.0f32;
 

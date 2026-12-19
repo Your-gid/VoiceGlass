@@ -4,6 +4,7 @@ mod audio;
 mod config;
 mod live;
 mod policy;
+mod screen;
 
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -31,7 +32,53 @@ enum UserEvent {
     EvalJs(String),
     EvalArchiveJs(String),
     IpcMsg(String),
+    HotkeyScreenshot,
+    BringToFront,
+    TogglePinTop,
 }
+
+#[cfg(target_os = "windows")]
+fn apply_capture_exclude(window: &tao::window::Window, exclude: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE};
+    unsafe {
+        let h = window.hwnd() as HWND;
+        let affinity = if exclude { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+        let _ = SetWindowDisplayAffinity(h, affinity);
+    }
+    let _ = window.set_skip_taskbar(exclude);
+}
+
+#[cfg(not(target_os = "windows"))]
+fn apply_capture_exclude(_window: &tao::window::Window, _exclude: bool) {}
+
+#[cfg(target_os = "windows")]
+fn spawn_global_hotkey_listener(proxy: EventLoopProxy<UserEvent>) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
+    std::thread::spawn(move || unsafe {
+        const HOTKEY_SHOT: i32 = 1;
+        const HOTKEY_TOP: i32 = 2;
+        if RegisterHotKey(std::ptr::null_mut(), HOTKEY_SHOT, MOD_CONTROL | MOD_NOREPEAT, b'H' as u32) == 0 {
+            eprintln!("[Hotkey] Failed to register Ctrl+H");
+        }
+        if RegisterHotKey(std::ptr::null_mut(), HOTKEY_TOP, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 0x20) == 0 {
+            eprintln!("[Hotkey] Failed to register Ctrl+Shift+Space");
+        }
+        let mut msg: MSG = std::mem::zeroed();
+        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+            if msg.message == WM_HOTKEY {
+                if msg.wParam == HOTKEY_SHOT as usize {
+                    let _ = proxy.send_event(UserEvent::HotkeyScreenshot);
+                } else if msg.wParam == HOTKEY_TOP as usize {
+                    let _ = proxy.send_event(UserEvent::TogglePinTop);
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn spawn_global_hotkey_listener(_proxy: EventLoopProxy<UserEvent>) {}
 
 #[cfg(target_os = "windows")]
 fn apply_opacity(window: &tao::window::Window, opacity: f64) {
@@ -47,8 +94,8 @@ fn apply_opacity(window: &tao::window::Window, opacity: f64) {
 #[cfg(not(target_os = "windows"))]
 fn apply_opacity(_window: &tao::window::Window, _opacity: f64) {}
 
-/// Generate a crisp 64x64 RGBA taskbar/window icon depicting 🗣 (speaking head + sound waves).
-fn build_speaking_head_icon() -> Option<tao::window::Icon> {
+/// Generate a crisp 64x64 RGBA icon depicting audio level sliders (🎚) for runtime window, taskbar & tray.
+fn build_slider_rgba() -> Vec<u8> {
     const S: usize = 64;
     let mut rgba = vec![0u8; S * S * 4];
     let set_px = |buf: &mut [u8], x: i32, y: i32, r: u8, g: u8, b: u8, a: u8| {
@@ -64,7 +111,7 @@ fn build_speaking_head_icon() -> Option<tao::window::Icon> {
         buf[idx + 3] = (buf[idx + 3] as f32 + a as f32 * (1.0 - buf[idx + 3] as f32 / 255.0)).min(255.0) as u8;
     };
 
-    // Dark rounded-square background (#121218)
+    // Dark rounded-square badge (#121218)
     for y in 0..S as i32 {
         for x in 0..S as i32 {
             let dx = (x as f32 - 31.5).abs() - 22.0;
@@ -77,50 +124,136 @@ fn build_speaking_head_icon() -> Option<tao::window::Icon> {
         }
     }
 
-    // White speaking head silhouette (facing right, left half of icon)
-    for y in 12..54 {
-        for x in 10..42 {
-            let fx = x as f32;
-            let fy = y as f32;
-            // Cranium circle centered at (24, 26), radius 12
-            let d_head = (fx - 24.0).hypot(fy - 26.0) - 12.0;
-            // Neck & shoulders
-            let d_neck = ((fx - 21.0).abs() - 6.0).max((fy - 44.0).abs() - 8.0);
-            // Nose protrusion at (36..39, 25..29)
-            let d_nose = ((fx - 36.5).abs() - 2.6).max((fy - 26.5).abs() - 2.2);
-            // Chin
-            let d_chin = ((fx - 33.5).abs() - 2.8).max((fy - 34.5).abs() - 2.2);
-            // Open mouth notch at (34..38, 30..33)
-            let in_mouth = fx > 32.5 && fy > 29.8 && fy < 33.2;
-            let d = d_head.min(d_neck).min(d_nose).min(d_chin);
-            if d < 0.6 && !in_mouth {
-                let cov = ((0.6 - d).clamp(0.0, 1.0) * 255.0) as u8;
-                set_px(&mut rgba, x, y, 245, 247, 250, cov);
+    // Three vertical audio fader tracks + knobs (🎚)
+    let tracks: [(i32, i32); 3] = [(18, 22), (32, 38), (46, 26)];
+    for &(tx, ky) in &tracks {
+        for y in 14..50 {
+            for x in (tx - 2)..=(tx + 2) {
+                let col = if y >= ky { (235, 240, 248) } else { (110, 118, 130) };
+                set_px(&mut rgba, x, y, col.0, col.1, col.2, 240);
             }
         }
-    }
-
-    // Three sound wave arcs on the right side (representing speaking 🗣)
-    for y in 14..50 {
-        for x in 38..58 {
-            let dx = x as f32 - 36.0;
-            let dy = y as f32 - 31.0;
-            let r = dx.hypot(dy);
-            let angle_ok = dx > 0.0 && dy.abs() <= dx * 0.95;
-            if angle_ok {
-                for &wave_r in &[7.5f32, 13.0, 18.5] {
-                    let dist = (r - wave_r).abs();
-                    if dist < 1.6 {
-                        let cov = ((1.6 - dist).clamp(0.0, 1.0) * 255.0) as u8;
-                        set_px(&mut rgba, x, y, 255, 255, 255, cov);
-                    }
+        // Horizontal fader knob
+        for y in (ky - 4)..=(ky + 4) {
+            for x in (tx - 6)..=(tx + 6) {
+                let dx = (x - tx).abs() as f32 - 4.0;
+                let dy = (y - ky).abs() as f32 - 2.0;
+                let d = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - 2.0;
+                if d < 0.6 {
+                    let cov = ((0.6 - d).clamp(0.0, 1.0) * 255.0) as u8;
+                    set_px(&mut rgba, x, y, 250, 250, 252, cov);
                 }
             }
         }
     }
-
-    tao::window::Icon::from_rgba(rgba, S as u32, S as u32).ok()
+    rgba
 }
+
+fn build_speaking_head_icon() -> Option<tao::window::Icon> {
+    tao::window::Icon::from_rgba(build_slider_rgba(), 64, 64).ok()
+}
+
+#[cfg(target_os = "windows")]
+static TRAY_PROXY: std::sync::OnceLock<EventLoopProxy<UserEvent>> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn tray_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: usize,
+    lparam: isize,
+) -> isize {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{DefWindowProcW, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP};
+    const WM_TRAY: u32 = 0x0400 + 42;
+    if msg == WM_TRAY {
+        let ev = (lparam as u32) & 0xFFFF;
+        if ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK || ev == WM_RBUTTONUP {
+            if let Some(p) = TRAY_PROXY.get() {
+                let _ = p.send_event(UserEvent::BringToFront);
+            }
+        }
+        return 0;
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+#[cfg(target_os = "windows")]
+fn spawn_tray_icon(proxy: EventLoopProxy<UserEvent>) {
+    let _ = TRAY_PROXY.set(proxy);
+    std::thread::spawn(move || unsafe {
+        use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
+        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows_sys::Win32::UI::Shell::{Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NOTIFYICONDATAW};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateIconIndirect, CreateWindowExW, DestroyIcon, GetMessageW, RegisterClassW,
+            ICONINFO, MSG, WNDCLASSW,
+        };
+
+        const WM_TRAY: u32 = 0x0400 + 42;
+        let hinst = GetModuleHandleW(std::ptr::null());
+        let cls_name: Vec<u16> = "VoiceGlassTrayWnd\0".encode_utf16().collect();
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(tray_wnd_proc),
+            hInstance: hinst,
+            lpszClassName: cls_name.as_ptr(),
+            ..std::mem::zeroed()
+        };
+        RegisterClassW(&wc);
+        let hwnd = CreateWindowExW(
+            0,
+            cls_name.as_ptr(),
+            cls_name.as_ptr(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            hinst,
+            std::ptr::null(),
+        );
+
+        // Convert RGBA slider icon to BGRA HICON for the Windows notification area
+        let mut bgra = build_slider_rgba();
+        for px in bgra.chunks_exact_mut(4) {
+            px.swap(0, 2);
+        }
+        let hbm_color = CreateBitmap(64, 64, 1, 32, bgra.as_ptr() as *const _);
+        let mask_bytes = vec![0u8; 64 * 64 / 8];
+        let hbm_mask = CreateBitmap(64, 64, 1, 1, mask_bytes.as_ptr() as *const _);
+        let ii = ICONINFO {
+            fIcon: 1,
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: hbm_mask,
+            hbmColor: hbm_color,
+        };
+        let hicon = CreateIconIndirect(&ii);
+        DeleteObject(hbm_color as _);
+        DeleteObject(hbm_mask as _);
+
+        let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+        nid.hWnd = hwnd;
+        nid.uID = 1;
+        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        nid.uCallbackMessage = WM_TRAY;
+        nid.hIcon = hicon;
+        let tip: Vec<u16> = "VoiceGlass\0".encode_utf16().collect();
+        for (i, &c) in tip.iter().enumerate().take(nid.szTip.len()) {
+            nid.szTip[i] = c;
+        }
+        let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+
+        let mut msg: MSG = std::mem::zeroed();
+        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {}
+        let _ = DestroyIcon(hicon);
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn spawn_tray_icon(_proxy: EventLoopProxy<UserEvent>) {}
 
 fn languages_json() -> Value {
     json!([
@@ -178,6 +311,9 @@ fn main() {
         .expect("Failed to create window");
 
     apply_opacity(&window, initial_cfg.opacity);
+    apply_capture_exclude(&window, initial_cfg.exclude_from_capture);
+    spawn_global_hotkey_listener(proxy.clone());
+    spawn_tray_icon(proxy.clone());
 
     let proxy_emit = proxy.clone();
     let emit = Arc::new(move |ev: &str, payload: Value| {
@@ -224,10 +360,10 @@ fn main() {
             let sys_dev = cfg.sys.input_device.clone().or(inv.default_loopback);
             let (tx1, _rx1) = mpsc::channel(4);
             let (tx2, _rx2) = mpsc::channel(4);
-            if let Ok(h1) = start_capture(mic_dev.as_deref(), false, Arc::new(AtomicBool::new(false)), Arc::new(AtomicU64::new(0)), pm.clone(), tx1) {
+            if let Ok(h1) = start_capture(mic_dev.as_deref(), false, Arc::new(AtomicBool::new(false)), Arc::new(AtomicU64::new(0)), pm.clone(), tx1, None) {
                 guard.0 = Some(h1);
             }
-            if let Ok(h2) = start_capture(sys_dev.as_deref(), true, Arc::new(AtomicBool::new(false)), Arc::new(AtomicU64::new(0)), ps.clone(), tx2) {
+            if let Ok(h2) = start_capture(sys_dev.as_deref(), true, Arc::new(AtomicBool::new(false)), Arc::new(AtomicU64::new(0)), ps.clone(), tx2, None) {
                 guard.1 = Some(h2);
             }
         }
@@ -271,6 +407,89 @@ fn main() {
                 if let Some((_, ref awv)) = *archive_state.lock().unwrap() {
                     let _ = awv.evaluate_script(&js);
                 }
+            }
+            Event::UserEvent(UserEvent::TogglePinTop) => {
+                let next_pin = {
+                    let mut c = cfg_arc.lock().unwrap();
+                    c.always_on_top = !c.always_on_top;
+                    c.always_on_top
+                };
+                window.set_minimized(false);
+                window.set_visible(true);
+                window.set_always_on_top(next_pin);
+                #[cfg(target_os = "windows")]
+                {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        SetForegroundWindow, SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST,
+                        SWP_NOMOVE, SWP_NOSIZE,
+                    };
+                    let h = window.hwnd() as HWND;
+                    unsafe {
+                        let z = if next_pin { HWND_TOPMOST } else { HWND_NOTOPMOST };
+                        let _ = SetWindowPos(h, z, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+                        if next_pin {
+                            let _ = SetForegroundWindow(h);
+                        }
+                    }
+                }
+            }
+            Event::UserEvent(UserEvent::BringToFront) => {
+                window.set_minimized(false);
+                window.set_visible(true);
+                window.set_focus();
+                #[cfg(target_os = "windows")]
+                {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        SetForegroundWindow, SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST,
+                        SWP_NOMOVE, SWP_NOSIZE,
+                    };
+                    let h = window.hwnd() as HWND;
+                    unsafe {
+                        let _ = SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+                        if !cfg_arc.lock().unwrap().always_on_top {
+                            let _ = SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+                        }
+                        let _ = SetForegroundWindow(h);
+                    }
+                }
+            }
+            Event::UserEvent(UserEvent::HotkeyScreenshot) => {
+                let cur_cfg = cfg_arc.lock().unwrap().clone();
+                let was_excluded = cur_cfg.exclude_from_capture;
+                if !was_excluded {
+                    apply_capture_exclude(&window, true);
+                }
+                let eng_hk = engine.clone();
+                let emit_hk = emit.clone();
+                let prompt = cur_cfg.screenshot_prompt.clone();
+                let proxy_hk = proxy.clone();
+                std::thread::spawn(move || {
+                    // Brief pause so compositor updates window display affinity before BitBlt
+                    if !was_excluded {
+                        std::thread::sleep(std::time::Duration::from_millis(45));
+                    }
+                    let shot = screen::capture_screen_jpeg_b64();
+                    if !was_excluded {
+                        let _ = proxy_hk.send_event(UserEvent::IpcMsg(
+                            json!({ "cmd": "_restore_capture_affinity" }).to_string(),
+                        ));
+                    }
+                    match shot {
+                        Ok(jpeg_b64) => {
+                            if eng_hk.is_running() {
+                                emit_hk("copilot", json!({ "state": "thinking", "text": "" }));
+                                if !eng_hk.ask_copilot_image(&prompt, jpeg_b64) {
+                                    emit_hk("copilot", json!({ "state": "done", "text": "Copilot is not active." }));
+                                }
+                            } else {
+                                emit_hk("error", json!({ "message": "Start a call to analyze screenshots with Copilot (Ctrl+H)." }));
+                            }
+                        }
+                        Err(e) => {
+                            emit_hk("error", json!({ "message": format!("Screenshot error: {e}") }));
+                        }
+                    }
+                });
             }
             Event::UserEvent(UserEvent::IpcMsg(raw)) => {
                 if let Ok(msg) = serde_json::from_str::<Value>(&raw) {
@@ -355,9 +574,15 @@ fn main() {
                         "archive_ask" => {
                             let tr = args.get("transcript").and_then(|v| v.as_str()).unwrap_or("").to_string();
                             let q = args.get("question").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                            let key = cfg_arc.lock().unwrap().api_keys.iter().find(|k| !k.trim().is_empty()).cloned().unwrap_or_default();
+                            let (key, ui_lang) = {
+                                let c = cfg_arc.lock().unwrap();
+                                (
+                                    c.api_keys.iter().find(|k| !k.trim().is_empty()).cloned().unwrap_or_default(),
+                                    c.ui_lang.clone(),
+                                )
+                            };
                             if !key.is_empty() {
-                                ask_archive_ai(key, tr, q, emit_arch.clone());
+                                ask_archive_ai(key, ui_lang, tr, q, emit_arch.clone());
                             }
                         }
                         "archive_drag" => {
@@ -453,10 +678,37 @@ fn main() {
                             engine.set_muted(ch, muted);
                             reply = Some(json!({ "ok": true }));
                         }
+                        "_restore_capture_affinity" => {
+                            let cur = cfg_arc.lock().unwrap().exclude_from_capture;
+                            apply_capture_exclude(&window, cur);
+                        }
+                        "set_capture_exclude" => {
+                            let enabled = args.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+                            {
+                                let mut c = cfg_arc.lock().unwrap();
+                                c.exclude_from_capture = enabled;
+                                save_config(&c);
+                            }
+                            apply_capture_exclude(&window, enabled);
+                            if let Some((ref aw, _)) = *archive_state.lock().unwrap() {
+                                apply_capture_exclude(aw, enabled);
+                            }
+                            reply = Some(json!({ "ok": true }));
+                        }
                         "set_translate_voice" => {
                             let ch = args.get("channel").and_then(|v| v.as_str()).unwrap_or("mic");
                             let enabled = args.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
                             engine.set_translate_voice(ch, enabled);
+                            reply = Some(json!({ "ok": true }));
+                        }
+                        "set_copilot_auto" => {
+                            let enabled = args.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+                            {
+                                let mut c = cfg_arc.lock().unwrap();
+                                c.copilot_auto = enabled;
+                                save_config(&c);
+                            }
+                            engine.set_copilot_auto(enabled);
                             reply = Some(json!({ "ok": true }));
                         }
                         "ask_copilot" => {
@@ -489,8 +741,8 @@ fn main() {
                             }
                             let pin = cfg_arc.lock().unwrap().always_on_top;
                             if mode == "meeting" {
-                                window.set_inner_size(LogicalSize::new(390.0, 500.0));
-                                window.set_always_on_top(true);
+                                window.set_inner_size(LogicalSize::new(420.0, 520.0));
+                                window.set_always_on_top(pin);
                             } else {
                                 window.set_inner_size(LogicalSize::new(920.0, 580.0));
                                 window.set_always_on_top(pin);

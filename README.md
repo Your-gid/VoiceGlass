@@ -1,19 +1,35 @@
-# 🗣️ VoiceGlass
+# 🎚 VoiceGlass
 
-**Real-time, bidirectional AI voice translator & live meeting Copilot for voice calls — built in Rust for ultra-low latency, portability, and zero setup friction.**
+**Real-time, bidirectional AI voice translator & live meeting Copilot for voice calls — built in Rust for ultra-low latency, portability, stealth screen-sharing privacy, and zero setup friction.**
 
-VoiceGlass sits transparently between your microphone, your headphones, and any calling app (Zoom, Discord, Google Meet, Microsoft Teams, Telegram, WhatsApp, etc.). You speak in your native language and the other person hears a natural, real-time translated voice; when they reply, you hear their speech translated into your language — with **full-duplex overlap** (both sides can speak at the same time without cutting each other off).
+VoiceGlass sits transparently between your microphone, your headphones, and any calling app (Zoom, Discord, Google Meet, Microsoft Teams, Telegram, WhatsApp, etc.). You speak in your native language and the other person hears a natural, real-time translated voice; when they reply, you hear their speech translated into your language — with **full-duplex overlap**, **instant raw passthrough toggles**, **inline auto-hints**, and **global screenshot analysis**.
 
 ---
 
 ## ✨ Key Features
 
-- **Real-Time Bidirectional Speech Translation**
-  - **Channel 1 (Your Voice → Call):** Captures your physical microphone (`16 kHz` PCM, `40 ms` chunks), translates via Gemini Live, and routes the synthesized voice (`24 kHz` PCM) into your virtual call microphone.
+- **Real-Time Bidirectional Speech Translation (`gemini-4-live-translate`)**
+  - **Channel 1 (Your Voice → Call):** Captures your physical microphone (`16 kHz` PCM, `20 ms` low-latency chunks), translates via Gemini Live with high-sensitivity VAD (`250 ms` silence threshold), and routes the synthesized voice (`24 kHz` PCM) into your virtual call microphone.
   - **Channel 2 (Call Audio → Headphones):** Captures incoming call audio via virtual loopback, translates it in real time, and plays it directly to your headphones with **no ducking** so overlapping speech is never lost.
-- **Built-in Live AI Copilot (`gemini-4-live`)**
-  - Dedicated WebSocket session that receives the live conversation transcript in real time.
-  - Ask for suggested replies, summaries, or instant answers right inside the compact meeting window.
+- **Independent Per-Channel Translation / Raw Passthrough Toggles**
+  - **My translation** & **Speaker translation** switches right in the Meeting Mode header (both start OFF by default so you can enable either side on demand).
+  - Turning a toggle OFF routes your **raw untranslated audio (`< 1 ms` direct passthrough in `start_capture`)** while **preserving live transcription** in the chat window in the speaker's original language.
+- **4th WebSocket Inline Auto-Hints (`Auto-hints` toggle)**
+  - Dedicated `gemini-4-live` WebSocket session watches incoming speaker turns (`1250 ms` debounce + `500 ms` grace period after `turnComplete` so multi-part questions are captured in full).
+  - Automatically streams polite, thorough, ready-to-say answers **directly inside the speaker's message bubble** — without interrupting your own speech or overwriting ongoing answers.
+  - Always answers in your configured Settings language (`ui_lang`).
+- **Strategic Live Copilot (`✦` Quick Guide & Chat)**
+  - Dedicated `gemini-4-live` session with full real-time dialogue context (`[User]` vs `[OtherSpeaker]`).
+  - Press **`✦`** (quick guide) to get immediate suggestions on how to steer the conversation or what follow-up question to ask, or type any direct question.
+  - Renders rich formatted responses including **fenced code blocks** and inline code.
+- **Global Screenshot Analysis (`Ctrl+H`)**
+  - Press **`Ctrl+H`** anywhere during a call to capture your full screen **excluding the VoiceGlass window itself** (`WDA_EXCLUDEFROMCAPTURE` on Windows), and automatically send it to Copilot with your customizable analysis prompt (e.g., debugging code snippets, reviewing technical specs, or solving tasks shown on screen).
+- **Hidden / Stealth Mode & System Tray (`🎚`)**
+  - Toggle **Hidden Mode** right from the top bar (next to API status indicators): hides the app from the Windows taskbar, keeps it in the system tray (`🎚`), and excludes the window from screen capture / screen sharing (`SetWindowDisplayAffinity`).
+  - Click the tray icon anytime to bring VoiceGlass back to the foreground.
+  - Press **`Ctrl+Shift+Space`** globally to toggle **Always on Top** (`pinned` / `unpinned`) on the Meeting Mode window without blocking other apps when you need to type elsewhere.
+- **Hot-Swap Audio Device Discovery**
+  - Newly connected headphones or microphones appear automatically in the device dropdowns without restarting the app.
 - **Call Archive & Post-Call AI Q&A**
   - Every finished call is automatically saved to your local call history.
   - Open any past call in a dedicated Archive window to review the transcript and ask Copilot follow-up questions.
@@ -26,37 +42,43 @@ VoiceGlass sits transparently between your microphone, your headphones, and any 
     2. Automatic OS detection and one-click virtual audio driver setup for **Windows**, **macOS**, and **Linux**.
 - **Automatic Default Audio Routing & Restoration**
   - Automatically switches system call defaults when a meeting starts and restores your physical microphone and headphones when the meeting ends or the app closes.
-- **Portable & Lightweight**
-  - Single native executable (`~4.5 MB` on Windows) using `tao` + `wry` (WebView2 / WebKit) and `cpal` (WASAPI / CoreAudio / ALSA-PulseAudio).
-  - Config (`voiceglass_config.json`) and call history (`voiceglass_history.json`) are stored right next to the executable (with automatic fallback to `~/.config/VoiceGlass` if the binary folder is read-only).
 - **Dual Gemini API Key Failover**
   - Configure a primary and backup Gemini API key for seamless continuity.
 
 ---
 
-## 🔄 How Audio Routing Works
+## ⌨️ Global Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| **`Ctrl+H`** | Capture full screen (excluding VoiceGlass) and send to Copilot with your configured screenshot prompt |
+| **`Ctrl+Shift+Space`** | Toggle Always-on-Top (`pinned` / `unpinned`) for the VoiceGlass window |
+
+---
+
+## 🔄 How Audio & AI Routing Works
 
 ```text
 ┌────────────────────┐      16 kHz PCM       ┌──────────────────────────┐
 │  Your Microphone   │ ────────────────────▶ │  VoiceGlass (Channel 1)  │
-└────────────────────┘                       │  Gemini Live Translate   │
+└────────────────────┘   (20 ms chunks)      │  Gemini Live Translate   │
                                              └────────────┬─────────────┘
                                                           │ 24 kHz Translated Voice
+                                                          │ (or <1 ms Raw Passthrough)
                                                           ▼
 ┌────────────────────┐                       ┌──────────────────────────┐
 │  Your Headphones   │ ◀──────────────────── │ Virtual Mic (Cable 1)    │
 └─────────▲──────────┘   24 kHz Translated   │ → Used by Zoom/Discord   │
-          │              Speech              └──────────────────────────┘
+          │              or Raw Passthrough  └──────────────────────────┘
           │
 ┌─────────┴──────────┐      16 kHz PCM       ┌──────────────────────────┐
 │ VoiceGlass (Ch. 2) │ ◀──────────────────── │ Virtual Loopback (Cbl 2) │
-│ Gemini Live Trans. │                       │ ← Audio from Call App    │
+│ Gemini Live Trans. │   (20 ms chunks)      │ ← Audio from Call App    │
 └─────────┬──────────┘                       └──────────────────────────┘
           │
-          ▼ Live Transcript Context
-┌────────────────────────────────────────────┐
-│  VoiceGlass Copilot (gemini-4-live)        │
-└────────────────────────────────────────────┘
+          ├──▶ Live Transcript Context ──▶ Strategic Copilot (WS #3: gemini-4-live)
+          │
+          └──▶ Speaker Turns ────────────▶ Inline Auto-Hints (WS #4: gemini-4-live)
 ```
 
 ---
@@ -79,7 +101,7 @@ VoiceGlass sits transparently between your microphone, your headphones, and any 
    - **Step 2:** Click **Install Audio Driver** if the virtual audio devices are not yet present, then enter your **Gemini API Key** (you can get one from [Google AI Studio](https://aistudio.google.com/)).
    - **Step 3:** Click **Finish & Open VoiceGlass**.
 3. Select the spoken/target languages for **My Voice** and **Speaker**, then click **Start**.
-   - The window automatically shrinks into a compact always-on-top **Meeting Mode** with live subtitles and the **Copilot** input bar.
+   - The window switches into compact **Meeting Mode** with live subtitles, per-channel translation toggles, **Auto-hints**, and the **Copilot** input bar.
 
 ---
 
@@ -152,7 +174,7 @@ cargo build --release
 
 ## ⚙️ Configuration & Privacy
 
-- All audio streams and transcripts go **directly** from your machine to the official Google Gemini Live WebSocket API (`generativelanguage.googleapis.com`) using your own API key(s).
+- All audio streams, screenshots (`Ctrl+H`), and transcripts go **directly** from your machine to the official Google Gemini Live WebSocket API (`generativelanguage.googleapis.com`) using your own API key(s).
 - No third-party relay servers, no telemetry, and no cloud storage.
 - Settings (`voiceglass_config.json`) and call history (`voiceglass_history.json`) remain strictly local.
 

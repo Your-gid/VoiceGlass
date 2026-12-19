@@ -259,9 +259,9 @@
   }
   .modal-backdrop.open { display: grid; }
   .modal {
-    width: 500px; max-width: 92vw; background: rgba(16, 16, 20, 0.94);
+    width: 560px; max-width: 94vw; background: rgba(16, 16, 20, 0.94);
     border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 18px;
-    padding: 18px 20px; display: flex; flex-direction: column; gap: 11px;
+    padding: 14px 18px; display: flex; flex-direction: column; gap: 8px; overflow: hidden;
   }
   .modal h2 { font-size: 15px; font-weight: 600; }
   .hint { font-size: 11px; color: var(--text-dim); line-height: 1.4; }
@@ -283,6 +283,31 @@
   .tog-lbl input:checked + .tog-sw { background: #34d399; }
   .tog-lbl input:checked + .tog-sw::after { transform: translateX(13px); background: #0b0b0e; }
   .tog-lbl input:checked ~ span:last-child { color: var(--text-main); }
+  #cfg-shot-prompt { scrollbar-width: none; -ms-overflow-style: none; }
+  #cfg-shot-prompt::-webkit-scrollbar, .m-copilot-card::-webkit-scrollbar { display: none; }
+  .m-copilot-card { max-height: 240px; overflow-y: auto; scrollbar-width: none; }
+  .code-block {
+    margin: 6px 0; padding: 8px 10px; border-radius: 8px;
+    background: rgba(8, 10, 14, 0.92); border: 1px solid rgba(255,255,255,0.12);
+    font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    font-size: 11px; line-height: 1.45; color: #e2e8f0;
+    overflow-x: auto; white-space: pre-wrap; word-break: break-word; user-select: text;
+  }
+  .code-lang {
+    font-size: 9px; text-transform: uppercase; letter-spacing: 0.06em;
+    color: rgba(148, 163, 184, 0.85); margin-bottom: 4px; display: block;
+  }
+  .inline-code {
+    background: rgba(255,255,255,0.09); padding: 1px 4px; border-radius: 4px;
+    font-family: "Cascadia Code", Consolas, monospace; font-size: 11px;
+  }
+  .inline-hint {
+    margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(52, 211, 153, 0.25);
+    font-size: 11.5px; line-height: 1.45; color: #a7f3d0; white-space: pre-wrap;
+  }
+  .inline-hint-meta {
+    font-size: 9.5px; color: rgba(52, 211, 153, 0.8); margin-bottom: 2px; font-weight: 600;
+  }
   body.booting .setup-only,
   body.onboarding-mode .setup-only { display: none !important; }
   #onboarding-screen { display: none; flex-direction: column; flex: 1; min-height: 0; gap: 14px; }
@@ -354,9 +379,16 @@
       <h1>VoiceGlass</h1>
     </div>
 
-    <div class="ws-pills">
-      <div class="pill"><span id="dot-api1" class="dot"></span>API 1</div>
-      <div class="pill"><span id="dot-api2" class="dot"></span>API 2</div>
+    <div style="display:flex;align-items:center;gap:10px;">
+      <label class="tog-lbl" style="font-size:11px;color:var(--text-dim);white-space:nowrap;" title="Ctrl+H screenshot also excludes this window">
+        <input id="tog-capture-exclude" type="checkbox" onchange="toggleCaptureExclude(this.checked)" />
+        <span class="tog-sw"></span>
+        <span data-i18n="hide_capture">Hide from screen capture</span>
+      </label>
+      <div class="ws-pills">
+        <div class="pill"><span id="dot-api1" class="dot"></span>API 1</div>
+        <div class="pill"><span id="dot-api2" class="dot"></span>API 2</div>
+      </div>
     </div>
 
     <div class="actions">
@@ -426,16 +458,21 @@
         <button class="btn-primary stop" style="padding:5px 11px;font-size:11.5px;" data-i18n="off" onclick="toggleEngine()">Выкл</button>
       </div>
     </div>
-    <div class="m-toggles">
+    <div class="m-toggles" style="flex-wrap:wrap;gap:6px 10px;">
       <label class="tog-lbl">
-        <input id="tog-tr-mic" type="checkbox" checked onchange="toggleTranslateVoice('mic', this.checked)" />
+        <input id="tog-tr-mic" type="checkbox" onchange="toggleTranslateVoice('mic', this.checked)" />
         <span class="tog-sw"></span>
         <span data-i18n="tr_mic_tog">Мой перевод</span>
       </label>
       <label class="tog-lbl">
-        <input id="tog-tr-sys" type="checkbox" checked onchange="toggleTranslateVoice('sys', this.checked)" />
+        <input id="tog-tr-sys" type="checkbox" onchange="toggleTranslateVoice('sys', this.checked)" />
         <span class="tog-sw"></span>
         <span data-i18n="tr_sys_tog">Перевод собеседника</span>
+      </label>
+      <label class="tog-lbl">
+        <input id="tog-auto-hint" type="checkbox" onchange="toggleCopilotAuto(this.checked)" />
+        <span class="tog-sw"></span>
+        <span data-i18n="auto_hint_tog">Auto-hints</span>
       </label>
     </div>
     <div class="m-chat-wrap">
@@ -463,8 +500,10 @@
       <h2 data-i18n="settings">Настройки</h2>
       <button class="win-btn" onclick="closeSettings()">✕</button>
     </div>
-    <div class="field"><label data-i18n="key1">Gemini API Ключ 1</label><input id="cfg-key1" type="password" placeholder="AIzaSy..." /></div>
-    <div class="field"><label data-i18n="key2">Gemini API Ключ 2 (резервный)</label><input id="cfg-key2" type="password" placeholder="AIzaSy..." /></div>
+    <div class="dev-grid">
+      <div class="field"><label data-i18n="key1">Gemini API Ключ 1</label><input id="cfg-key1" type="password" placeholder="AIzaSy..." /></div>
+      <div class="field"><label data-i18n="key2">Gemini API Ключ 2 (резервный)</label><input id="cfg-key2" type="password" placeholder="AIzaSy..." /></div>
+    </div>
     <div class="dev-grid">
       <div class="field">
         <label data-i18n="model_lbl">Модель перевода</label>
@@ -491,6 +530,10 @@
     <div class="field">
       <label><span data-i18n="opacity">Прозрачность окна:</span> <span id="opacity-val">88%</span></label>
       <input id="cfg-opacity" type="range" min="35" max="100" value="88" oninput="onOpacitySlide(this.value)" style="accent-color:#ffffff;cursor:pointer;" />
+    </div>
+    <div class="field" style="width:100%;">
+      <label data-i18n="shot_prompt_lbl">Screenshot prompt (Ctrl+H)</label>
+      <textarea id="cfg-shot-prompt" rows="3" style="width:100%;display:block;box-sizing:border-box;resize:none;min-height:70px;max-height:110px;line-height:1.38;background:rgba(255,255,255,0.05);color:var(--text-main);border:1px solid var(--glass-border);border-radius:10px;padding:7px 10px;font-family:inherit;font-size:11.5px;outline:none;"></textarea>
     </div>
     <div id="vbcable-box" class="actions" style="justify-content:space-between;display:none;">
       <span id="vbcable-status" class="hint"></span>
@@ -619,6 +662,12 @@ async function initApp() {
   const opPct = Math.round((STATE.cfg.opacity ?? 0.88) * 100);
   document.getElementById("cfg-opacity").value = opPct;
   document.getElementById("opacity-val").textContent = opPct + "%";
+  const capEl = document.getElementById("tog-capture-exclude");
+  if (capEl) capEl.checked = !!STATE.cfg.exclude_from_capture;
+  const ahEl = document.getElementById("tog-auto-hint");
+  if (ahEl) ahEl.checked = !!STATE.cfg.copilot_auto;
+  const spEl = document.getElementById("cfg-shot-prompt");
+  if (spEl) spEl.value = STATE.cfg.screenshot_prompt || "";
 
   updateApiDots();
   STATE.history = data.history || [];
@@ -703,6 +752,8 @@ function collectConfig() {
   cfg.sys.dst_lang = document.getElementById("sys-dst").value;
   cfg.sys.input_device = strOrNull(document.getElementById("sys-in").value);
   cfg.sys.output_device = strOrNull(document.getElementById("sys-out").value);
+  const ah = document.getElementById("tog-auto-hint");
+  if (ah) cfg.copilot_auto = ah.checked;
   return cfg;
 }
 
@@ -754,8 +805,10 @@ async function toggleEngine() {
       STATE.running = true;
       const tMic = document.getElementById("tog-tr-mic");
       const tSys = document.getElementById("tog-tr-sys");
-      if (tMic) tMic.checked = true;
-      if (tSys) tSys.checked = true;
+      const tAh = document.getElementById("tog-auto-hint");
+      if (tMic) tMic.checked = false;
+      if (tSys) tSys.checked = false;
+      if (tAh) tAh.checked = false;
       btn.textContent = tr("stop");
       btn.classList.add("stop");
       document.body.classList.add("meeting-mode");
@@ -790,6 +843,61 @@ async function toggleTranslateVoice(ch, enabled) {
   await ipcCall("set_translate_voice", { channel: ch, enabled: !!enabled });
 }
 
+async function toggleCaptureExclude(enabled) {
+  if (STATE.cfg) STATE.cfg.exclude_from_capture = !!enabled;
+  await ipcCall("set_capture_exclude", { enabled: !!enabled });
+}
+
+async function toggleCopilotAuto(enabled) {
+  if (STATE.cfg) STATE.cfg.copilot_auto = !!enabled;
+  await ipcCall("set_copilot_auto", { enabled: !!enabled });
+}
+
+function renderRichText(container, text) {
+  container.innerHTML = "";
+  const src = String(text || "");
+  const fenceRe = /```(\w+)?\s*([\s\S]*?)```/g;
+  let lastIdx = 0;
+  let match;
+  const appendInline = (frag) => {
+    const parts = frag.split(/(`[^`]+`)/g);
+    for (const p of parts) {
+      if (!p) continue;
+      if (p.startsWith("`") && p.endsWith("`") && p.length > 2) {
+        const c = document.createElement("code");
+        c.className = "inline-code";
+        c.textContent = p.slice(1, -1);
+        container.appendChild(c);
+      } else {
+        container.appendChild(document.createTextNode(p));
+      }
+    }
+  };
+  while ((match = fenceRe.exec(src)) !== null) {
+    if (match.index > lastIdx) {
+      appendInline(src.slice(lastIdx, match.index));
+    }
+    const lang = match[1] || "";
+    const code = match[2].replace(/^\n+|\n+$/g, "");
+    const pre = document.createElement("pre");
+    pre.className = "code-block";
+    if (lang) {
+      const lbl = document.createElement("span");
+      lbl.className = "code-lang";
+      lbl.textContent = lang;
+      pre.appendChild(lbl);
+    }
+    const codeEl = document.createElement("code");
+    codeEl.textContent = code;
+    pre.appendChild(codeEl);
+    container.appendChild(pre);
+    lastIdx = fenceRe.lastIndex;
+  }
+  if (lastIdx < src.length) {
+    appendInline(src.slice(lastIdx));
+  }
+}
+
 async function togglePin() {
   STATE.cfg.always_on_top = !STATE.cfg.always_on_top;
   document.getElementById("btn-pin").classList.toggle("active", STATE.cfg.always_on_top);
@@ -821,7 +929,7 @@ function askCopilotFromMeeting() {
   const txt = inp.value.trim(); inp.value = "";
   const chat = document.getElementById("meeting-chat");
   const ctxLines = chat ? Array.from(chat.children).slice(-14).map((m) => {
-    const who = m.classList.contains("mic") ? "[Me]" : "[Speaker]";
+    const who = m.classList.contains("mic") ? "[User]" : "[OtherSpeaker]";
     const body = m.querySelector(".msg-body");
     return body ? `${who}: ${body.textContent.trim()}` : "";
   }).filter(Boolean).join("\n") : "";
@@ -988,6 +1096,10 @@ async function saveModalSettings() {
   cfg.mic.voice = document.getElementById("cfg-voice-mic").value;
   cfg.sys.voice = document.getElementById("cfg-voice-sys").value;
   cfg.opacity = Number(document.getElementById("cfg-opacity").value) / 100;
+  const spEl = document.getElementById("cfg-shot-prompt");
+  if (spEl && spEl.value.trim()) cfg.screenshot_prompt = spEl.value.trim();
+  const capEl = document.getElementById("tog-capture-exclude");
+  if (capEl) cfg.exclude_from_capture = capEl.checked;
   STATE.cfg = await ipcCall("save_settings", cfg);
   applyI18n(STATE.cfg.ui_lang || "ru");
   updateApiDots();
@@ -1033,26 +1145,78 @@ window.onVoiceGlassEvent = function(ev, payload) {
   } else if (ev === "history_updated") {
     renderHistory(payload.history || []);
   } else if (ev === "transcript") {
-    if (payload.kind === "out") {
+    const micTrOn = document.getElementById("tog-tr-mic") ? document.getElementById("tog-tr-mic").checked : false;
+    const sysTrOn = document.getElementById("tog-tr-sys") ? document.getElementById("tog-tr-sys").checked : false;
+    const trOn = payload.channel === "mic" ? micTrOn : sysTrOn;
+    const wantKind = trOn ? "out" : "in";
+    if (payload.kind === wantKind) {
       const mChat = document.getElementById("meeting-chat");
       const lastM = mChat && mChat.lastElementChild;
-      const mKey = payload.channel + "-out";
+      const mKey = payload.channel + "-" + wantKind;
       if (lastM && lastM.dataset.mkey === mKey) {
         lastM.querySelector(".msg-body").textContent += payload.text;
+        if (payload.channel === "sys" && payload.turn_id) lastM.dataset.turnId = String(payload.turn_id);
         mChat.scrollTop = mChat.scrollHeight;
         syncChatDots();
       } else {
-        appendMeetingMsg(payload.channel, payload.channel === "mic" ? tr("you_tr") : tr("partner_tr"), payload.text);
-        if (mChat && mChat.lastElementChild) mChat.lastElementChild.dataset.mkey = mKey;
+        const lbl = payload.channel === "mic" ? (micTrOn ? tr("you_tr") : tr("you")) : (sysTrOn ? tr("partner_tr") : tr("partner_lbl"));
+        appendMeetingMsg(payload.channel, lbl, payload.text);
+        if (mChat && mChat.lastElementChild) {
+          mChat.lastElementChild.dataset.mkey = mKey;
+          if (payload.channel === "sys" && payload.turn_id) mChat.lastElementChild.dataset.turnId = String(payload.turn_id);
+        }
       }
     }
+  } else if (ev === "inline_hint") {
+    const mChat = document.getElementById("meeting-chat");
+    if (!mChat) return;
+    // Match the exact speaker (sys) bubble by turn_id so hints never leak into a newer question.
+    let target = payload.turn_id ? mChat.querySelector('.msg.sys[data-turn-id="' + payload.turn_id + '"]') : null;
+    if (!target) {
+      target = mChat.lastElementChild;
+      if (!target || !target.classList.contains("sys")) {
+        const sysEls = mChat.querySelectorAll(".msg.sys");
+        target = sysEls.length ? sysEls[sysEls.length - 1] : null;
+      }
+    }
+    if (!target) return;
+    let hintBox = target.querySelector(".inline-hint");
+    if (!hintBox) {
+      hintBox = document.createElement("div");
+      hintBox.className = "inline-hint";
+      const meta = document.createElement("div");
+      meta.className = "inline-hint-meta";
+      meta.textContent = "Copilot";
+      const body = document.createElement("div");
+      body.className = "inline-hint-body";
+      hintBox.appendChild(meta);
+      hintBox.appendChild(body);
+      target.appendChild(hintBox);
+    }
+    const hBody = hintBox.querySelector(".inline-hint-body");
+    if (payload.state === "thinking") {
+      if (!hBody.dataset.hasText) {
+        hBody.textContent = tr("thinking");
+      }
+    } else if (payload.state === "streaming" || payload.state === "done") {
+      const nextTxt = (payload.text || "").trim();
+      if (nextTxt) {
+        hBody.dataset.hasText = "1";
+        renderRichText(hBody, nextTxt);
+      }
+    }
+    mChat.scrollTop = mChat.scrollHeight;
   } else if (ev === "copilot") {
     const txt = payload.state === "thinking" ? tr("thinking") : (payload.text || "...");
     const card = document.getElementById("m-copilot-card");
     const body = document.getElementById("m-copilot-body");
     if (card && body) {
       card.classList.add("open");
-      body.textContent = txt;
+      if (payload.state === "thinking") {
+        body.textContent = txt;
+      } else {
+        renderRichText(body, txt);
+      }
       card.scrollTop = card.scrollHeight;
     }
   } else if (ev === "devices_updated") {

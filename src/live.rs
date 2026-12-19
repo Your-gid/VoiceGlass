@@ -2,7 +2,7 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::mpsc;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
@@ -19,12 +19,25 @@ pub struct WsStatus {
     pub copilot: String,
 }
 
+pub enum CopilotMsg {
+    Text(String),
+    Image { prompt: String, jpeg_b64: String },
+}
+
+#[derive(Clone)]
+pub struct AutoHintReq {
+    pub turn_id: u64,
+    pub full_turn: String,
+    pub context: String,
+}
+
 pub struct EngineController {
     running: Arc<AtomicBool>,
     mic_muted: Arc<AtomicBool>,
     sys_muted: Arc<AtomicBool>,
     mic_translate_voice: Arc<AtomicBool>,
     sys_translate_voice: Arc<AtomicBool>,
+    copilot_auto: Arc<AtomicBool>,
     mic_level: Arc<Mutex<f32>>,
     sys_level: Arc<Mutex<f32>>,
     ws_status: Arc<Mutex<WsStatus>>,
@@ -32,7 +45,9 @@ pub struct EngineController {
     call_messages: Arc<Mutex<Vec<CallMessage>>>,
     call_title: Arc<Mutex<String>>,
     spoken_lang: Arc<Mutex<String>>,
-    copilot_tx: Arc<Mutex<Option<mpsc::UnboundedSender<String>>>>,
+    copilot_tx: Arc<Mutex<Option<mpsc::UnboundedSender<CopilotMsg>>>>,
+    auto_hint_tx: Arc<Mutex<Option<mpsc::UnboundedSender<AutoHintReq>>>>,
+    auto_hint_busy: Arc<AtomicBool>,
     stop_tx: Arc<Mutex<Option<tokio::sync::watch::Sender<bool>>>>,
     emit: EventEmitter,
 }
@@ -43,8 +58,9 @@ impl EngineController {
             running: Arc::new(AtomicBool::new(false)),
             mic_muted: Arc::new(AtomicBool::new(false)),
             sys_muted: Arc::new(AtomicBool::new(false)),
-            mic_translate_voice: Arc::new(AtomicBool::new(true)),
-            sys_translate_voice: Arc::new(AtomicBool::new(true)),
+            mic_translate_voice: Arc::new(AtomicBool::new(false)),
+            sys_translate_voice: Arc::new(AtomicBool::new(false)),
+            copilot_auto: Arc::new(AtomicBool::new(false)),
             mic_level: Arc::new(Mutex::new(0.0)),
             sys_level: Arc::new(Mutex::new(0.0)),
             ws_status: Arc::new(Mutex::new(WsStatus {
@@ -58,6 +74,8 @@ impl EngineController {
             call_title: Arc::new(Mutex::new(String::new())),
             spoken_lang: Arc::new(Mutex::new("ru".into())),
             copilot_tx: Arc::new(Mutex::new(None)),
+            auto_hint_tx: Arc::new(Mutex::new(None)),
+            auto_hint_busy: Arc::new(AtomicBool::new(false)),
             stop_tx: Arc::new(Mutex::new(None)),
             emit,
         }
@@ -81,6 +99,10 @@ impl EngineController {
         } else {
             self.sys_translate_voice.store(enabled, Ordering::Relaxed);
         }
+    }
+
+    pub fn set_copilot_auto(&self, enabled: bool) {
+        self.copilot_auto.store(enabled, Ordering::Relaxed);
     }
 
     pub fn status_json(&self) -> Value {
@@ -108,25 +130,44 @@ impl EngineController {
         let sp_lang = self.spoken_lang.lock().unwrap().clone();
         let full = if prompt.trim().is_empty() {
             let ask_line = format!(
-                "Reply language: {sp_lang}. Output ONLY a ready-to-say first-person reply (1-3 sentences) in {sp_lang}. No intros, no advice, no quotes."
+                "Reply language: {sp_lang}. Act as [User]'s strategic call coach. Do NOT repeat the basic answer [User] already gave. Instead, based on the whole conversation:\n\
+                1) Point out any important nuance [User] hasn't mentioned yet (if any), and\n\
+                2) Suggest how [User] should continue the conversation or a sharp follow-up question [User] can ask [OtherSpeaker] next (in {sp_lang})."
             );
             if ctx_str.is_empty() {
                 ask_line
             } else {
-                format!("Context:\n{ctx_str}\n\n{ask_line}")
+                format!("Call transcript:\n{ctx_str}\n\n{ask_line}")
             }
         } else {
             let q = prompt.trim();
             if ctx_str.is_empty() {
-                format!("User speech lang: {sp_lang}.\nQuestion: {q}")
+                format!("User speech lang: {sp_lang}.\nQuestion from [User] to Copilot: {q}")
             } else {
-                format!("User speech lang: {sp_lang}.\nContext:\n{ctx_str}\n\nQuestion: {q}")
+                format!("User speech lang: {sp_lang}.\nCall transcript:\n{ctx_str}\n\nQuestion from [User] to Copilot: {q}")
             }
         };
         log_live(&format!("[COPILOT ASK] len={} ctx_len={}", full.len(), ctx_str.len()));
         if let Some(tx) = self.copilot_tx.lock().unwrap().as_ref() {
-            let _ = tx.send(full);
+            let _ = tx.send(CopilotMsg::Text(full));
         }
+    }
+
+    pub fn ask_copilot_image(&self, prompt: &str, jpeg_b64: String) -> bool {
+        let sp_lang = self.spoken_lang.lock().unwrap().clone();
+        let full_prompt = format!(
+            "{}\n\nRespond clearly in '{sp_lang}' (be concise and direct; for code bugs, state the bug first and then provide the fixed code).",
+            prompt.trim()
+        );
+        if let Some(tx) = self.copilot_tx.lock().unwrap().as_ref() {
+            return tx
+                .send(CopilotMsg::Image {
+                    prompt: full_prompt,
+                    jpeg_b64,
+                })
+                .is_ok();
+        }
+        false
     }
 
     pub fn start(&self, cfg: AppConfig) -> Result<(), String> {
@@ -144,8 +185,10 @@ impl EngineController {
         self.running.store(true, Ordering::Relaxed);
         self.mic_muted.store(cfg.mic.muted, Ordering::Relaxed);
         self.sys_muted.store(cfg.sys.muted, Ordering::Relaxed);
-        self.mic_translate_voice.store(true, Ordering::Relaxed);
-        self.sys_translate_voice.store(true, Ordering::Relaxed);
+        self.mic_translate_voice.store(false, Ordering::Relaxed);
+        self.sys_translate_voice.store(false, Ordering::Relaxed);
+        self.copilot_auto.store(false, Ordering::Relaxed);
+        self.auto_hint_busy.store(false, Ordering::Relaxed);
         self.transcript_log.lock().unwrap().clear();
         self.call_messages.lock().unwrap().clear();
         *self.call_title.lock().unwrap() = format!(
@@ -153,14 +196,18 @@ impl EngineController {
             cfg.mic.src_lang.to_uppercase(),
             cfg.mic.dst_lang.to_uppercase()
         );
-        *self.spoken_lang.lock().unwrap() = cfg.mic.src_lang.clone();
+        *self.spoken_lang.lock().unwrap() = cfg.ui_lang.clone();
 
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
         *self.stop_tx.lock().unwrap() = Some(stop_tx);
         let sys_duck_until_ms = Arc::new(AtomicU64::new(0));
 
-        let (cp_tx, cp_rx) = mpsc::unbounded_channel::<String>();
+        let (cp_tx, cp_rx) = mpsc::unbounded_channel::<CopilotMsg>();
         *self.copilot_tx.lock().unwrap() = Some(cp_tx);
+        let (ah_tx, ah_rx) = mpsc::unbounded_channel::<AutoHintReq>();
+        *self.auto_hint_tx.lock().unwrap() = Some(ah_tx);
+        SYS_TURN_ID.store(0, Ordering::Relaxed);
+        *pending_hint().lock().unwrap() = None;
 
         {
             let mut ws = self.ws_status.lock().unwrap();
@@ -173,13 +220,15 @@ impl EngineController {
         let sys_muted = self.sys_muted.clone();
         let mic_tr_voice = self.mic_translate_voice.clone();
         let sys_tr_voice = self.sys_translate_voice.clone();
+        let copilot_auto_flag = self.copilot_auto.clone();
         let mic_level = self.mic_level.clone();
         let sys_level = self.sys_level.clone();
         let ws_status = self.ws_status.clone();
         let transcript_log = self.transcript_log.clone();
         let call_messages = self.call_messages.clone();
         let emit = self.emit.clone();
-        let cp_tx_auto = self.copilot_tx.clone();
+        let ah_tx_auto = self.auto_hint_tx.clone();
+        let ah_busy_flag = self.auto_hint_busy.clone();
 
         std::thread::spawn(move || {
             let rt = tokio::runtime::Builder::new_multi_thread()
@@ -215,8 +264,9 @@ impl EngineController {
                     let log_c = transcript_log.clone();
                     let call_msgs_c = call_messages.clone();
                     let stop_rx_c = stop_rx.clone();
-                    let cp_auto = cfg.copilot_auto;
-                    let cp_tx_c = cp_tx_auto.clone();
+                    let cp_auto = copilot_auto_flag.clone();
+                    let ah_tx_c = ah_tx_auto.clone();
+                    let ah_busy_c = ah_busy_flag.clone();
                     let duck_c = sys_duck_until_ms.clone();
 
                     handles.push(tokio::spawn(async move {
@@ -239,7 +289,8 @@ impl EngineController {
                             log_c,
                             call_msgs_c,
                             cp_auto,
-                            cp_tx_c,
+                            ah_tx_c,
+                            ah_busy_c,
                             stop_rx_c,
                         )
                         .await;
@@ -248,14 +299,25 @@ impl EngineController {
 
                 if cfg.copilot_enabled {
                     let keys_c = keys.clone();
-                    let lang = cfg.copilot_lang.clone();
-                    let sp_lang = cfg.mic.src_lang.clone();
+                    let lang = cfg.ui_lang.clone();
+                    let sp_lang = cfg.ui_lang.clone();
                     let running_c = running.clone();
                     let ws_c = ws_status.clone();
                     let emit_c = emit.clone();
                     let stop_rx_c = stop_rx.clone();
                     handles.push(tokio::spawn(async move {
                         run_copilot(keys_c, lang, sp_lang, cp_rx, running_c, ws_c, emit_c, stop_rx_c).await;
+                    }));
+
+                    // Dedicated 4th WebSocket for non-blocking inline auto-hints under speaker messages
+                    let keys_ah = keys.clone();
+                    let sp_lang_ah = cfg.ui_lang.clone();
+                    let running_ah = running.clone();
+                    let emit_ah = emit.clone();
+                    let ah_busy_w = ah_busy_flag.clone();
+                    let stop_rx_ah = stop_rx.clone();
+                    handles.push(tokio::spawn(async move {
+                        run_auto_hint(keys_ah, sp_lang_ah, ah_rx, ah_busy_w, running_ah, emit_ah, stop_rx_ah).await;
                     }));
                 }
 
@@ -274,6 +336,7 @@ impl EngineController {
             let _ = tx.send(true);
         }
         *self.copilot_tx.lock().unwrap() = None;
+        *self.auto_hint_tx.lock().unwrap() = None;
 
         if was_running {
             let msgs = self.call_messages.lock().unwrap().clone();
@@ -314,7 +377,7 @@ impl EngineController {
     }
 }
 
-fn build_setup_msg(engine_model: &str, ch_name: &str, ch: &ChannelConfig) -> Value {
+fn build_setup_msg(engine_model: &str, _ch_name: &str, ch: &ChannelConfig) -> Value {
     let mut gen_cfg = json!({
         "responseModalities": ["AUDIO"]
     });
@@ -324,21 +387,32 @@ fn build_setup_msg(engine_model: &str, ch_name: &str, ch: &ChannelConfig) -> Val
         });
     }
 
+    let realtime_cfg = json!({
+        "automaticActivityDetection": {
+            "disabled": false,
+            "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
+            "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
+            "prefixPaddingMs": 60,
+            "silenceDurationMs": 250
+        }
+    });
+
     if engine_model == "gemini-4-live-translate" {
         gen_cfg["translationConfig"] = json!({
             "targetLanguageCode": ch.dst_lang,
-            "echoTargetLanguage": ch_name == "mic" || ch.src_lang == ch.dst_lang
+            "echoTargetLanguage": true
         });
         json!({
             "setup": {
                 "model": "models/gemini-4-live-translate",
                 "generationConfig": gen_cfg,
+                "realtimeInputConfig": realtime_cfg,
                 "inputAudioTranscription": {},
                 "outputAudioTranscription": {},
                 "systemInstruction": {
                     "parts": [{
                         "text": format!(
-                            "You are a strict verbatim simultaneous translator from {} to {}. Translate ONLY what is clearly spoken, preserving exact meaning and context. Never invent words, never answer questions, never continue a conversation, and stay silent on noise or silence.",
+                            "You are a strict verbatim simultaneous translator from {} to {}. Translate ONLY what is clearly spoken (even single words), preserving exact meaning and context. Never invent words, never answer questions, never continue a conversation, and stay silent on noise or silence.",
                             ch.src_lang, ch.dst_lang
                         )
                     }]
@@ -351,12 +425,13 @@ fn build_setup_msg(engine_model: &str, ch_name: &str, ch: &ChannelConfig) -> Val
             "setup": {
                 "model": "models/gemini-4-live",
                 "generationConfig": gen_cfg,
+                "realtimeInputConfig": realtime_cfg,
                 "inputAudioTranscription": {},
                 "outputAudioTranscription": {},
                 "systemInstruction": {
                     "parts": [{
                         "text": format!(
-                            "You are a simultaneous voice interpreter. Translate everything spoken from {} into {} immediately and naturally. Speak ONLY the translation in {}. Never answer questions or add commentary.",
+                            "You are a simultaneous voice interpreter. Translate everything spoken (even single words) from {} into {} immediately and naturally. Speak ONLY the translation in {}. Never answer questions or add commentary.",
                             ch.src_lang, ch.dst_lang, ch.dst_lang
                         )
                     }]
@@ -414,22 +489,11 @@ async fn run_channel(
     emit: EventEmitter,
     transcript_log: Arc<Mutex<Vec<String>>>,
     call_messages: Arc<Mutex<Vec<CallMessage>>>,
-    copilot_auto: bool,
-    copilot_tx: Arc<Mutex<Option<mpsc::UnboundedSender<String>>>>,
+    copilot_auto: Arc<AtomicBool>,
+    auto_hint_tx: Arc<Mutex<Option<mpsc::UnboundedSender<AutoHintReq>>>>,
+    auto_hint_busy: Arc<AtomicBool>,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
 ) {
-    let (audio_tx, mut audio_rx) = mpsc::channel::<Vec<u8>>(32);
-    let _cap = match start_capture(in_dev.as_deref(), is_loopback, muted, sys_duck_until_ms.clone(), level.clone(), audio_tx) {
-        Ok(c) => {
-            log_live(&format!("[{ch_name}] capture started: {in_dev:?} loopback={is_loopback}"));
-            c
-        }
-        Err(e) => {
-            log_live(&format!("[{ch_name}] capture ERR: {e}"));
-            emit("error", json!({ "message": format!("Аудиовход ({ch_name}): {e}") }));
-            return;
-        }
-    };
     let pb: Arc<PlaybackHandle> = match start_playback(out_dev.as_deref()) {
         Ok(p) => {
             log_live(&format!("[{ch_name}] playback started: {out_dev:?}"));
@@ -438,6 +502,26 @@ async fn run_channel(
         Err(e) => {
             log_live(&format!("[{ch_name}] playback ERR: {e}"));
             emit("error", json!({ "message": format!("Аудиовыход ({ch_name}): {e}") }));
+            return;
+        }
+    };
+    let (audio_tx, mut audio_rx) = mpsc::channel::<Vec<u8>>(32);
+    let _cap = match start_capture(
+        in_dev.as_deref(),
+        is_loopback,
+        muted,
+        sys_duck_until_ms.clone(),
+        level.clone(),
+        audio_tx,
+        Some((pb.clone(), translate_voice.clone())),
+    ) {
+        Ok(c) => {
+            log_live(&format!("[{ch_name}] capture started: {in_dev:?} loopback={is_loopback}"));
+            c
+        }
+        Err(e) => {
+            log_live(&format!("[{ch_name}] capture ERR: {e}"));
+            emit("error", json!({ "message": format!("Аудиовход ({ch_name}): {e}") }));
             return;
         }
     };
@@ -529,25 +613,41 @@ async fn run_channel(
         let mut sent_chunks: u64 = 0;
         let mut recv_audio_bytes: usize = 0;
         let mut prev_tr_voice = translate_voice.load(Ordering::Relaxed);
+        let mut last_hint_turn_id: u64 = 0;
+        let mut hint_deadline: Option<tokio::time::Instant> = None;
         loop {
             tokio::select! {
                 _ = stop_rx.changed() => {
                     return;
+                }
+                _ = async {
+                    match hint_deadline {
+                        Some(dl) => tokio::time::sleep_until(dl).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {
+                    hint_deadline = None;
+                    if ch_name == "sys" && copilot_auto.load(Ordering::Relaxed) {
+                        if let Some((turn_id, full_turn)) = current_sys_turn(&transcript_log) {
+                            let ft = full_turn.trim();
+                            let ready = ft.contains('?') || ((ft.ends_with('.') || ft.ends_with('!')) && ft.len() >= 45) || ft.len() >= 65;
+                            if turn_id != last_hint_turn_id && ready {
+                                last_hint_turn_id = turn_id;
+                                dispatch_auto_hint(turn_id, full_turn, &transcript_log, &auto_hint_tx, &auto_hint_busy);
+                            }
+                        }
+                    }
                 }
                 Some(pcm) = audio_rx.recv() => {
                     sent_chunks += 1;
                     if sent_chunks == 1 || sent_chunks % 50 == 0 {
                         log_live(&format!("[{ch_name}] sent_chunks={sent_chunks} recv_audio_bytes={recv_audio_bytes}"));
                     }
-                    // When voice translation is toggled OFF for this channel, route raw audio directly (passthrough)
-                    // while still streaming to Gemini Live for live transcription/translation in chat.
+                    // Passthrough audio (!translate_voice) is routed directly in start_capture for <1ms latency.
                     let cur_tr_voice = translate_voice.load(Ordering::Relaxed);
                     if cur_tr_voice != prev_tr_voice {
                         pb.clear();
                         prev_tr_voice = cur_tr_voice;
-                    }
-                    if !cur_tr_voice {
-                        pb.push_16k_pcm(&pcm);
                     }
                     let msg = json!({
                         "realtimeInput": {
@@ -566,10 +666,15 @@ async fn run_channel(
                         Some(Ok(Message::Text(txt))) => serde_json::from_str::<Value>(&txt).ok(),
                         Some(Ok(Message::Binary(bin))) => serde_json::from_slice::<Value>(&bin).ok(),
                         Some(Ok(Message::Close(cf))) => {
-                            emit("error", json!({ "message": format!("WS {ch_name} closed: {cf:?}") }));
+                            let reason = format!("{cf:?}");
+                            log_live(&format!("[{ch_name}] WS closed: {reason}"));
+                            if !reason.contains("inactivity") {
+                                emit("error", json!({ "message": format!("WS {ch_name} closed: {reason}") }));
+                            }
                             break;
                         }
                         Some(Err(e)) => {
+                            log_live(&format!("[{ch_name}] WS err: {e}"));
                             emit("error", json!({ "message": format!("WS {ch_name} err: {e}") }));
                             break;
                         }
@@ -586,22 +691,65 @@ async fn run_channel(
                             break;
                         }
                         if let Some(sc) = v.get("serverContent") {
+                            let tr_on = translate_voice.load(Ordering::Relaxed);
                             if let Some(t) = sc.pointer("/inputTranscription/text").and_then(|x| x.as_str()) {
-                                emit("transcript", json!({ "channel": ch_name, "kind": "in", "text": t }));
-                                push_log(&transcript_log, ch_name, "IN", t, false, &copilot_tx);
-                            }
-                            if let Some(t) = sc.pointer("/outputTranscription/text").and_then(|x| x.as_str()) {
-                                emit("transcript", json!({ "channel": ch_name, "kind": "out", "text": t }));
-                                push_log(&transcript_log, ch_name, "OUT", t, copilot_auto && ch_name == "sys", &copilot_tx);
-                                let mut cm = call_messages.lock().unwrap();
-                                if let Some(last) = cm.last_mut() {
-                                    if last.sender == ch_name {
-                                        last.text.push_str(t);
+                                if !tr_on {
+                                    let (turn_id, full_turn) = push_log(&transcript_log, ch_name, "OUT", t);
+                                    emit("transcript", json!({ "channel": ch_name, "kind": "in", "text": t, "turn_id": turn_id }));
+                                    if ch_name == "sys" && copilot_auto.load(Ordering::Relaxed) {
+                                        let ft = full_turn.trim();
+                                        let ready = ft.contains('?') || ((ft.ends_with('.') || ft.ends_with('!')) && ft.len() >= 45) || ft.len() >= 65;
+                                        if turn_id != last_hint_turn_id && ready {
+                                            hint_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(1250));
+                                        }
+                                    }
+                                    let mut cm = call_messages.lock().unwrap();
+                                    if let Some(last) = cm.last_mut() {
+                                        if last.sender == ch_name {
+                                            last.text.push_str(t);
+                                        } else {
+                                            cm.push(CallMessage { sender: ch_name.into(), text: t.into() });
+                                        }
                                     } else {
                                         cm.push(CallMessage { sender: ch_name.into(), text: t.into() });
                                     }
                                 } else {
-                                    cm.push(CallMessage { sender: ch_name.into(), text: t.into() });
+                                    emit("transcript", json!({ "channel": ch_name, "kind": "in", "text": t }));
+                                }
+                            }
+                            if let Some(t) = sc.pointer("/outputTranscription/text").and_then(|x| x.as_str()) {
+                                if tr_on {
+                                    let (turn_id, full_turn) = push_log(&transcript_log, ch_name, "OUT", t);
+                                    emit("transcript", json!({ "channel": ch_name, "kind": "out", "text": t, "turn_id": turn_id }));
+                                    if ch_name == "sys" && copilot_auto.load(Ordering::Relaxed) {
+                                        let ft = full_turn.trim();
+                                        let ready = ft.contains('?') || ((ft.ends_with('.') || ft.ends_with('!')) && ft.len() >= 45) || ft.len() >= 65;
+                                        if turn_id != last_hint_turn_id && ready {
+                                            hint_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(1250));
+                                        }
+                                    }
+                                    let mut cm = call_messages.lock().unwrap();
+                                    if let Some(last) = cm.last_mut() {
+                                        if last.sender == ch_name {
+                                            last.text.push_str(t);
+                                        } else {
+                                            cm.push(CallMessage { sender: ch_name.into(), text: t.into() });
+                                        }
+                                    } else {
+                                        cm.push(CallMessage { sender: ch_name.into(), text: t.into() });
+                                    }
+                                } else {
+                                    emit("transcript", json!({ "channel": ch_name, "kind": "out", "text": t }));
+                                }
+                            }
+                            if ch_name == "sys" && sc.get("turnComplete").and_then(|x| x.as_bool()).unwrap_or(false) && copilot_auto.load(Ordering::Relaxed) {
+                                if let Some((turn_id, full_turn)) = current_sys_turn(&transcript_log) {
+                                    let ft = full_turn.trim();
+                                    let ready = ft.contains('?') || ((ft.ends_with('.') || ft.ends_with('!')) && ft.len() >= 45) || ft.len() >= 65;
+                                    if turn_id != last_hint_turn_id && ready {
+                                        // Brief 500ms grace period on turnComplete so a quick follow-up question in the same breath is included.
+                                        hint_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(500));
+                                    }
                                 }
                             }
                             if let Some(parts) = sc.pointer("/modelTurn/parts").and_then(|x| x.as_array()) {
@@ -640,60 +788,257 @@ async fn run_channel(
     }
 }
 
+static SYS_TURN_ID: AtomicU64 = AtomicU64::new(0);
+static PENDING_AUTO_HINT: OnceLock<Mutex<Option<AutoHintReq>>> = OnceLock::new();
+
+fn pending_hint() -> &'static Mutex<Option<AutoHintReq>> {
+    PENDING_AUTO_HINT.get_or_init(|| Mutex::new(None))
+}
+
 fn push_log(
     log: &Arc<Mutex<Vec<String>>>,
     ch: &str,
     kind: &str,
     text: &str,
-    auto_ask: bool,
-    copilot_tx: &Arc<Mutex<Option<mpsc::UnboundedSender<String>>>>,
-) {
+) -> (u64, String) {
     let clean = text.trim();
-    if clean.is_empty() {
-        return;
+    if kind != "out" && kind != "OUT" {
+        return (SYS_TURN_ID.load(Ordering::Relaxed), String::new());
     }
-    // Keep all translated dialogue turns (kind == "out") so Copilot always has full context.
-    if kind != "out" {
-        return;
-    }
-    let who = if ch == "mic" { "[Me]: " } else { "[Speaker]: " };
-    {
-        let mut guard = log.lock().unwrap();
+    let who = if ch == "mic" { "[User]: " } else { "[OtherSpeaker]: " };
+    let mut guard = log.lock().unwrap();
+    let mut turn_text = String::new();
+    if !clean.is_empty() {
         if let Some(last) = guard.last_mut() {
             if last.starts_with(who) {
                 last.push(' ');
                 last.push_str(clean);
+                turn_text = last.strip_prefix(who).unwrap_or("").to_string();
             } else {
-                guard.push(format!("{who}{clean}"));
+                if ch == "sys" {
+                    SYS_TURN_ID.fetch_add(1, Ordering::Relaxed);
+                }
+                let entry = format!("{who}{clean}");
+                turn_text = clean.to_string();
+                guard.push(entry);
             }
         } else {
-            guard.push(format!("{who}{clean}"));
+            if ch == "sys" {
+                SYS_TURN_ID.fetch_add(1, Ordering::Relaxed);
+            }
+            let entry = format!("{who}{clean}");
+            turn_text = clean.to_string();
+            guard.push(entry);
         }
         if guard.len() > 24 {
             let excess = guard.len() - 24;
             guard.drain(0..excess);
         }
     }
-    if auto_ask && clean.contains('?') {
-        if let Some(tx) = copilot_tx.lock().unwrap().as_ref() {
-            let ctx = log.lock().unwrap().iter().rev().take(10).cloned().collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
-            let _ = tx.send(format!("Context:\n{ctx}\n\nThe speaker asked a question. Output ONLY a short ready-to-say first-person reply (1-2 sentences)."));
-        }
+    (SYS_TURN_ID.load(Ordering::Relaxed), turn_text)
+}
+
+fn current_sys_turn(log: &Arc<Mutex<Vec<String>>>) -> Option<(u64, String)> {
+    let guard = log.lock().unwrap();
+    let last = guard.last()?;
+    let text = last.strip_prefix("[OtherSpeaker]: ")?.trim().to_string();
+    if text.is_empty() {
+        return None;
     }
+    Some((SYS_TURN_ID.load(Ordering::Relaxed), text))
+}
+
+fn dispatch_auto_hint(
+    turn_id: u64,
+    full_turn: String,
+    log: &Arc<Mutex<Vec<String>>>,
+    auto_hint_tx: &Arc<Mutex<Option<mpsc::UnboundedSender<AutoHintReq>>>>,
+    auto_hint_busy: &Arc<AtomicBool>,
+) {
+    let context = {
+        let guard = log.lock().unwrap();
+        let end = guard.len().saturating_sub(1);
+        let start = end.saturating_sub(8);
+        guard[start..end].join("\n")
+    };
+    let req = AutoHintReq { turn_id, full_turn, context };
+    if !auto_hint_busy.load(Ordering::Relaxed) {
+        if let Some(tx) = auto_hint_tx.lock().unwrap().as_ref() {
+            auto_hint_busy.store(true, Ordering::Relaxed);
+            *pending_hint().lock().unwrap() = None;
+            let _ = tx.send(req);
+        }
+    } else {
+        *pending_hint().lock().unwrap() = Some(req);
+    }
+}
+
+async fn run_auto_hint(
+    keys: Vec<String>,
+    spoken_lang: String,
+    mut rx: mpsc::UnboundedReceiver<AutoHintReq>,
+    auto_hint_busy: Arc<AtomicBool>,
+    running: Arc<AtomicBool>,
+    emit: EventEmitter,
+    mut stop_rx: tokio::sync::watch::Receiver<bool>,
+) {
+    let mut key_idx = 0usize;
+    while running.load(Ordering::Relaxed) && !*stop_rx.borrow() {
+        auto_hint_busy.store(false, Ordering::Relaxed);
+        let key = &keys[key_idx % keys.len()];
+        let url = format!(
+            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key={key}"
+        );
+        let ws_res = tokio::select! {
+            r = connect_async(&url) => r,
+            _ = stop_rx.changed() => break,
+        };
+        let (ws_stream, _) = match ws_res {
+            Ok(s) => s,
+            Err(_) => {
+                key_idx += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+                continue;
+            }
+        };
+        let (mut write, mut read) = ws_stream.split();
+        let setup = json!({
+            "setup": {
+                "model": "models/gemini-4-live",
+                "generationConfig": {
+                    "responseModalities": ["AUDIO"],
+                    "thinkingConfig": { "thinkingLevel": "LOW" }
+                },
+                "outputAudioTranscription": {},
+                "systemInstruction": {
+                    "parts": [{
+                        "text": format!(
+                            "You are [User]'s professional live-call Copilot. [OtherSpeaker] is talking to [User], NEVER to you.\n\
+                            Output a polite, clear, and thorough ready-to-say spoken answer in '{spoken_lang}' that [User] can say directly to [OtherSpeaker].\n\
+                            You MUST fully answer EVERY question, comparison, and technical detail in [OtherSpeaker]'s message — never skip the 2nd or 3rd part and never cut the answer short.\n\
+                            Tone: polite, respectful, and competent — like an experienced specialist explaining clearly in a professional interview or meeting (never slangy or overly familiar like 'смотри'/'штука', and never robotic).\n\
+                            NEVER act as a chat partner, NEVER say 'ask me' or 'wait', and NEVER repeat the question."
+                        )
+                    }]
+                }
+            }
+        });
+        if write.send(Message::Text(setup.to_string().into())).await.is_err() {
+            key_idx += 1;
+            continue;
+        }
+        let _ = read.next().await;
+        log_live(&format!("[AUTO HINT WS] ready on key {}", (key_idx % keys.len()) + 1));
+
+        let mut buf = String::new();
+        let mut active_turn_id: u64 = 0;
+        // If a pending req arrived while we were reconnecting, process it immediately.
+        let mut immediate_req = pending_hint().lock().unwrap().take();
+        loop {
+            if let Some(req) = immediate_req.take() {
+                buf.clear();
+                active_turn_id = req.turn_id;
+                auto_hint_busy.store(true, Ordering::Relaxed);
+                emit("inline_hint", json!({ "turn_id": active_turn_id, "state": "thinking", "text": "" }));
+                let full_prompt = if req.context.is_empty() {
+                    format!("Latest [OtherSpeaker] message:\n{}", req.full_turn)
+                } else {
+                    format!(
+                        "Previous call context:\n{}\n\nLatest [OtherSpeaker] message (answer ONLY this):\n{}",
+                        req.context, req.full_turn
+                    )
+                };
+                let msg = json!({
+                    "clientContent": {
+                        "turns": [{ "role": "user", "parts": [{ "text": full_prompt }] }],
+                        "turnComplete": true
+                    }
+                });
+                if write.send(Message::Text(msg.to_string().into())).await.is_err() {
+                    auto_hint_busy.store(false, Ordering::Relaxed);
+                    break;
+                }
+            }
+            tokio::select! {
+                _ = stop_rx.changed() => {
+                    auto_hint_busy.store(false, Ordering::Relaxed);
+                    return;
+                }
+                Some(req) = rx.recv() => {
+                    buf.clear();
+                    active_turn_id = req.turn_id;
+                    auto_hint_busy.store(true, Ordering::Relaxed);
+                    emit("inline_hint", json!({ "turn_id": active_turn_id, "state": "thinking", "text": "" }));
+                    let full_prompt = if req.context.is_empty() {
+                        format!("Latest [OtherSpeaker] message:\n{}", req.full_turn)
+                    } else {
+                        format!(
+                            "Previous call context:\n{}\n\nLatest [OtherSpeaker] message (answer ONLY this):\n{}",
+                            req.context, req.full_turn
+                        )
+                    };
+                    let msg = json!({
+                        "clientContent": {
+                            "turns": [{ "role": "user", "parts": [{ "text": full_prompt }] }],
+                            "turnComplete": true
+                        }
+                    });
+                    if write.send(Message::Text(msg.to_string().into())).await.is_err() {
+                        auto_hint_busy.store(false, Ordering::Relaxed);
+                        break;
+                    }
+                }
+                incoming = read.next() => {
+                    let parsed: Option<Value> = match incoming {
+                        Some(Ok(Message::Text(txt))) => serde_json::from_str::<Value>(&txt).ok(),
+                        Some(Ok(Message::Binary(bin))) => serde_json::from_slice::<Value>(&bin).ok(),
+                        Some(Ok(Message::Close(_))) | Some(Err(_)) | None => {
+                            auto_hint_busy.store(false, Ordering::Relaxed);
+                            break;
+                        }
+                        _ => None,
+                    };
+                    if let Some(v) = parsed {
+                        if v.get("goAway").is_some() {
+                            auto_hint_busy.store(false, Ordering::Relaxed);
+                            break;
+                        }
+                        if let Some(sc) = v.get("serverContent") {
+                            if let Some(t) = sc.pointer("/outputTranscription/text").and_then(|x| x.as_str()) {
+                                buf.push_str(t);
+                                emit("inline_hint", json!({ "turn_id": active_turn_id, "state": "streaming", "text": buf }));
+                            }
+                            if sc.get("turnComplete").and_then(|x| x.as_bool()).unwrap_or(false) {
+                                let fin = buf.trim().to_string();
+                                emit("inline_hint", json!({ "turn_id": active_turn_id, "state": "done", "text": fin }));
+                                buf.clear();
+                                auto_hint_busy.store(false, Ordering::Relaxed);
+                                // Reconnect fresh gemini-4-live WS for the next question so previous answers never bleed over.
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        key_idx += 1;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    auto_hint_busy.store(false, Ordering::Relaxed);
 }
 
 async fn run_copilot(
     keys: Vec<String>,
     lang: String,
     spoken_lang: String,
-    mut rx: mpsc::UnboundedReceiver<String>,
+    mut rx: mpsc::UnboundedReceiver<CopilotMsg>,
     running: Arc<AtomicBool>,
     ws_status: Arc<Mutex<WsStatus>>,
     emit: EventEmitter,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
 ) {
     let dummy_lvl = Arc::new(Mutex::new(0.0f32));
-    let mut key_idx = if keys.len() > 1 { 1 } else { 0 };
+    let mut key_idx = 0usize;
 
     while running.load(Ordering::Relaxed) && !*stop_rx.borrow() {
         let key = &keys[key_idx % keys.len()];
@@ -722,15 +1067,15 @@ async fn run_copilot(
                 "model": "models/gemini-4-live",
                 "generationConfig": {
                     "responseModalities": ["AUDIO"],
-                    "thinkingConfig": { "thinkingLevel": "MINIMAL" }
+                    "thinkingConfig": { "thinkingLevel": "LOW" }
                 },
                 "outputAudioTranscription": {},
                 "systemInstruction": {
                     "parts": [{
                         "text": format!(
-                            "You are a hidden live-call Copilot. The user speaks '{spoken_lang}' (the app auto-translates their speech).\n\
-                            1) If asked for a reply suggestion (no specific question), output ONLY ready-to-say first-person words in '{spoken_lang}' (1-3 sentences). No intros, advice, labels, or quotes.\n\
-                            2) If the user asks a question, answer concisely in '{lang}' (1-4 sentences) using the call context."
+                            "You are [User]'s strategic live-call Copilot & conversation guide. The transcript is a call between [User] and [OtherSpeaker]; [User] is NEVER speaking to you in the transcript. Always stay on [User]'s side. User speaks '{spoken_lang}'.\n\
+                            1) When [User] clicks the quick-guide button (no typed question), NEVER repeat what [User] already said. Instead, guide [User] on how to steer the conversation next: highlight any key gap/nuance to add, and propose a smart continuation or follow-up question to ask [OtherSpeaker], in '{spoken_lang}'.\n\
+                            2) When [User] asks you a direct question, answer thoroughly and clearly in '{lang}' using the call context."
                         )
                     }]
                 }
@@ -741,6 +1086,7 @@ async fn run_copilot(
             continue;
         }
         let _ = read.next().await;
+        log_live(&format!("[AUTO HINT WS] ready on key {}", (key_idx % keys.len()) + 1));
         update_ws(
             &ws_status,
             "copilot",
@@ -752,17 +1098,32 @@ async fn run_copilot(
         );
 
         let mut buf = String::new();
+        let mut active_ev: &'static str = "copilot";
         loop {
             tokio::select! {
                 _ = stop_rx.changed() => return,
-                Some(prompt) = rx.recv() => {
+                Some(cp_msg) = rx.recv() => {
                     buf.clear();
-                    emit("copilot", json!({ "state": "thinking", "text": "" }));
+                    let parts = match cp_msg {
+                        CopilotMsg::Text(prompt) => {
+                            active_ev = "copilot";
+                            emit("copilot", json!({ "state": "thinking", "text": "" }));
+                            json!([{ "text": prompt }])
+                        }
+                        CopilotMsg::Image { prompt, jpeg_b64 } => {
+                            active_ev = "copilot";
+                            emit("copilot", json!({ "state": "thinking", "text": "" }));
+                            json!([
+                                { "inlineData": { "mimeType": "image/jpeg", "data": jpeg_b64 } },
+                                { "text": prompt }
+                            ])
+                        }
+                    };
                     let msg = json!({
                         "clientContent": {
                             "turns": [{
                                 "role": "user",
-                                "parts": [{ "text": prompt }]
+                                "parts": parts
                             }],
                             "turnComplete": true
                         }
@@ -785,10 +1146,10 @@ async fn run_copilot(
                         if let Some(sc) = v.get("serverContent") {
                             if let Some(t) = sc.pointer("/outputTranscription/text").and_then(|x| x.as_str()) {
                                 buf.push_str(t);
-                                emit("copilot", json!({ "state": "streaming", "text": buf }));
+                                emit(active_ev, json!({ "state": "streaming", "text": buf }));
                             }
                             if sc.get("turnComplete").and_then(|x| x.as_bool()).unwrap_or(false) {
-                                emit("copilot", json!({ "state": "done", "text": buf.trim() }));
+                                emit(active_ev, json!({ "state": "done", "text": buf.trim() }));
                                 buf.clear();
                             }
                         }
@@ -802,7 +1163,7 @@ async fn run_copilot(
 }
 
 /// One-shot / streaming AI query over a saved past call transcript (for Archive window).
-pub fn ask_archive_ai(api_key: String, transcript: String, question: String, emit: EventEmitter) {
+pub fn ask_archive_ai(api_key: String, ui_lang: String, transcript: String, question: String, emit: EventEmitter) {
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(async move {
@@ -825,7 +1186,7 @@ pub fn ask_archive_ai(api_key: String, transcript: String, question: String, emi
                     "outputAudioTranscription": {},
                     "systemInstruction": {
                         "parts": [{
-                            "text": "You are a call transcript analyst. Answer strictly from the provided transcript (key points, decisions, action items, details). Reply concisely in the same language as the user's question."
+                            "text": format!("You are a call transcript analyst. Answer strictly from the provided transcript (key points, decisions, action items, details). Reply concisely in language '{ui_lang}'.")
                         }]
                     }
                 }

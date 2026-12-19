@@ -40,6 +40,8 @@ pub struct AppConfig {
     pub copilot_enabled: bool,
     pub copilot_auto: bool,
     pub copilot_lang: String,
+    pub exclude_from_capture: bool,
+    pub screenshot_prompt: String,
     pub mic: ChannelConfig,
     pub sys: ChannelConfig,
 }
@@ -56,6 +58,8 @@ impl Default for AppConfig {
             copilot_enabled: true,
             copilot_auto: false,
             copilot_lang: "en".into(),
+            exclude_from_capture: false,
+            screenshot_prompt: "Analyze this screenshot and tell me the concrete actions or answer I should give right now. If there is code or a technical task, point out the exact bug/issue first, then provide the complete corrected code formatted with proper line breaks inside a fenced markdown code block (```lang ... ```).".into(),
             mic: ChannelConfig {
                 src_lang: "ru".into(),
                 dst_lang: "en".into(),
