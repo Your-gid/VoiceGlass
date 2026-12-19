@@ -23,6 +23,8 @@ pub struct EngineController {
     running: Arc<AtomicBool>,
     mic_muted: Arc<AtomicBool>,
     sys_muted: Arc<AtomicBool>,
+    mic_translate_voice: Arc<AtomicBool>,
+    sys_translate_voice: Arc<AtomicBool>,
     mic_level: Arc<Mutex<f32>>,
     sys_level: Arc<Mutex<f32>>,
     ws_status: Arc<Mutex<WsStatus>>,
@@ -40,6 +42,8 @@ impl EngineController {
             running: Arc::new(AtomicBool::new(false)),
             mic_muted: Arc::new(AtomicBool::new(false)),
             sys_muted: Arc::new(AtomicBool::new(false)),
+            mic_translate_voice: Arc::new(AtomicBool::new(true)),
+            sys_translate_voice: Arc::new(AtomicBool::new(true)),
             mic_level: Arc::new(Mutex::new(0.0)),
             sys_level: Arc::new(Mutex::new(0.0)),
             ws_status: Arc::new(Mutex::new(WsStatus {
@@ -66,6 +70,14 @@ impl EngineController {
             self.mic_muted.store(muted, Ordering::Relaxed);
         } else {
             self.sys_muted.store(muted, Ordering::Relaxed);
+        }
+    }
+
+    pub fn set_translate_voice(&self, channel: &str, enabled: bool) {
+        if channel == "mic" {
+            self.mic_translate_voice.store(enabled, Ordering::Relaxed);
+        } else {
+            self.sys_translate_voice.store(enabled, Ordering::Relaxed);
         }
     }
 
@@ -122,6 +134,8 @@ impl EngineController {
         self.running.store(true, Ordering::Relaxed);
         self.mic_muted.store(cfg.mic.muted, Ordering::Relaxed);
         self.sys_muted.store(cfg.sys.muted, Ordering::Relaxed);
+        self.mic_translate_voice.store(true, Ordering::Relaxed);
+        self.sys_translate_voice.store(true, Ordering::Relaxed);
         self.transcript_log.lock().unwrap().clear();
         self.call_messages.lock().unwrap().clear();
         *self.call_title.lock().unwrap() = format!(
@@ -146,6 +160,8 @@ impl EngineController {
         let running = self.running.clone();
         let mic_muted = self.mic_muted.clone();
         let sys_muted = self.sys_muted.clone();
+        let mic_tr_voice = self.mic_translate_voice.clone();
+        let sys_tr_voice = self.sys_translate_voice.clone();
         let mic_level = self.mic_level.clone();
         let sys_level = self.sys_level.clone();
         let ws_status = self.ws_status.clone();
@@ -163,9 +179,9 @@ impl EngineController {
                 let inv = list_audio_devices();
                 let mut handles = Vec::new();
 
-                for (idx, (ch_name, ch_cfg, is_loop, muted_flag, lvl_arc)) in [
-                    ("mic", cfg.mic.clone(), false, mic_muted, mic_level),
-                    ("sys", cfg.sys.clone(), true, sys_muted, sys_level),
+                for (idx, (ch_name, ch_cfg, is_loop, muted_flag, tr_voice_flag, lvl_arc)) in [
+                    ("mic", cfg.mic.clone(), false, mic_muted, mic_tr_voice, mic_level),
+                    ("sys", cfg.sys.clone(), true, sys_muted, sys_tr_voice, sys_level),
                 ]
                 .into_iter()
                 .enumerate()
@@ -201,6 +217,7 @@ impl EngineController {
                             out_dev,
                             is_loop,
                             muted_flag,
+                            tr_voice_flag,
                             duck_c,
                             lvl_arc,
                             keys_c,
@@ -375,6 +392,7 @@ async fn run_channel(
     out_dev: Option<String>,
     is_loopback: bool,
     muted: Arc<AtomicBool>,
+    translate_voice: Arc<AtomicBool>,
     sys_duck_until_ms: Arc<AtomicU64>,
     level: Arc<Mutex<f32>>,
     keys: Vec<String>,
@@ -498,6 +516,7 @@ async fn run_channel(
         let mut go_away = false;
         let mut sent_chunks: u64 = 0;
         let mut recv_audio_bytes: usize = 0;
+        let mut prev_tr_voice = translate_voice.load(Ordering::Relaxed);
         loop {
             tokio::select! {
                 _ = stop_rx.changed() => {
@@ -507,6 +526,16 @@ async fn run_channel(
                     sent_chunks += 1;
                     if sent_chunks == 1 || sent_chunks % 50 == 0 {
                         log_live(&format!("[{ch_name}] sent_chunks={sent_chunks} recv_audio_bytes={recv_audio_bytes}"));
+                    }
+                    // When voice translation is toggled OFF for this channel, route raw audio directly (passthrough)
+                    // while still streaming to Gemini Live for live transcription/translation in chat.
+                    let cur_tr_voice = translate_voice.load(Ordering::Relaxed);
+                    if cur_tr_voice != prev_tr_voice {
+                        pb.clear();
+                        prev_tr_voice = cur_tr_voice;
+                    }
+                    if !cur_tr_voice {
+                        pb.push_16k_pcm(&pcm);
                     }
                     let msg = json!({
                         "realtimeInput": {
@@ -568,11 +597,13 @@ async fn run_channel(
                                     if let Some(b64) = p.pointer("/inlineData/data").and_then(|x| x.as_str()) {
                                         if let Ok(pcm) = B64.decode(b64) {
                                             recv_audio_bytes += pcm.len();
-                                            if ch_name == "mic" {
-                                                // Suppress remote speaker echo for 1.3s while our translation plays
-                                                sys_duck_until_ms.store(now_ms() + 1300, Ordering::Relaxed);
+                                            if translate_voice.load(Ordering::Relaxed) {
+                                                if ch_name == "mic" {
+                                                    // Suppress remote speaker echo for 1.3s while our translation plays
+                                                    sys_duck_until_ms.store(now_ms() + 1300, Ordering::Relaxed);
+                                                }
+                                                pb.push_24k_pcm(&pcm);
                                             }
-                                            pb.push_24k_pcm(&pcm);
                                         }
                                     }
                                 }

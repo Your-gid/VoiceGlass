@@ -453,6 +453,12 @@ fn main() {
                             engine.set_muted(ch, muted);
                             reply = Some(json!({ "ok": true }));
                         }
+                        "set_translate_voice" => {
+                            let ch = args.get("channel").and_then(|v| v.as_str()).unwrap_or("mic");
+                            let enabled = args.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+                            engine.set_translate_voice(ch, enabled);
+                            reply = Some(json!({ "ok": true }));
+                        }
                         "ask_copilot" => {
                             let prompt = args.get("prompt").and_then(|v| v.as_str()).unwrap_or("");
                             let ctx = args.get("context").and_then(|v| v.as_str()).unwrap_or("");

@@ -347,18 +347,24 @@ pub struct PlaybackHandle {
     _stop_tx: std::sync::mpsc::Sender<()>,
     queue: Arc<Mutex<VecDeque<f32>>>,
     resampler: Arc<Mutex<ContinuousResampler>>,
+    resampler_16k: Arc<Mutex<ContinuousResampler>>,
 }
 
 impl PlaybackHandle {
-    /// Push 24kHz 16-bit mono PCM bytes from Gemini Live into the playback ring buffer.
-    pub fn push_24k_pcm(&self, bytes: &[u8]) {
+    pub fn clear(&self) {
+        if let Ok(mut q) = self.queue.lock() {
+            q.clear();
+        }
+    }
+
+    fn push_resampled(&self, bytes: &[u8], rs_arc: &Arc<Mutex<ContinuousResampler>>) {
         let mut mono = Vec::with_capacity(bytes.len() / 2);
         for chunk in bytes.chunks_exact(2) {
             let s = i16::from_le_bytes([chunk[0], chunk[1]]) as f32 / 32768.0;
             mono.push(s);
         }
-        let mut resampled = Vec::with_capacity(mono.len() * 2);
-        if let Ok(mut rs) = self.resampler.lock() {
+        let mut resampled = Vec::with_capacity(mono.len() * 3);
+        if let Ok(mut rs) = rs_arc.lock() {
             rs.process(&mono, &mut resampled);
         }
         if let Ok(mut q) = self.queue.lock() {
@@ -369,15 +375,25 @@ impl PlaybackHandle {
             q.extend(resampled);
         }
     }
+
+    /// Push 24kHz 16-bit mono PCM bytes from Gemini Live into the playback ring buffer.
+    pub fn push_24k_pcm(&self, bytes: &[u8]) {
+        self.push_resampled(bytes, &self.resampler);
+    }
+
+    /// Push 16kHz 16-bit mono PCM bytes (direct raw passthrough) into the playback ring buffer.
+    pub fn push_16k_pcm(&self, bytes: &[u8]) {
+        self.push_resampled(bytes, &self.resampler_16k);
+    }
 }
 
 pub fn start_playback(device_name: Option<&str>) -> Result<PlaybackHandle, String> {
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(Arc<Mutex<VecDeque<f32>>>, Arc<Mutex<ContinuousResampler>>), String>>();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(Arc<Mutex<VecDeque<f32>>>, Arc<Mutex<ContinuousResampler>>, Arc<Mutex<ContinuousResampler>>), String>>();
     let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
     let dev_owned = device_name.map(|s| s.to_string());
 
     std::thread::spawn(move || {
-        let res = (|| -> Result<(Stream, Arc<Mutex<VecDeque<f32>>>, Arc<Mutex<ContinuousResampler>>), String> {
+        let res = (|| -> Result<(Stream, Arc<Mutex<VecDeque<f32>>>, Arc<Mutex<ContinuousResampler>>, Arc<Mutex<ContinuousResampler>>), String> {
             let device = find_output_device(dev_owned.as_deref()).ok_or_else(|| "Output device not found".to_string())?;
             let supported = device.default_output_config().map_err(|e| e.to_string())?;
             let dst_rate = supported.sample_rate().0;
@@ -388,6 +404,7 @@ pub fn start_playback(device_name: Option<&str>) -> Result<PlaybackHandle, Strin
             let queue: Arc<Mutex<VecDeque<f32>>> = Arc::new(Mutex::new(VecDeque::with_capacity(48000)));
             let q_clone = queue.clone();
             let resampler = Arc::new(Mutex::new(ContinuousResampler::new(TARGET_OUT_RATE, dst_rate)));
+            let resampler_16k = Arc::new(Mutex::new(ContinuousResampler::new(TARGET_IN_RATE, dst_rate)));
             let prebuffer_len = (dst_rate as usize * 45) / 1000;
             let mut buffering = true;
             let mut last_sample = 0.0f32;
@@ -468,12 +485,12 @@ pub fn start_playback(device_name: Option<&str>) -> Result<PlaybackHandle, Strin
             .map_err(|e| e.to_string())?;
 
             stream.play().map_err(|e| e.to_string())?;
-            Ok((stream, queue, resampler))
+            Ok((stream, queue, resampler, resampler_16k))
         })();
 
         match res {
-            Ok((stream, queue, resampler)) => {
-                let _ = ready_tx.send(Ok((queue, resampler)));
+            Ok((stream, queue, resampler, resampler_16k)) => {
+                let _ = ready_tx.send(Ok((queue, resampler, resampler_16k)));
                 let _ = stop_rx.recv();
                 drop(stream);
             }
@@ -483,11 +500,12 @@ pub fn start_playback(device_name: Option<&str>) -> Result<PlaybackHandle, Strin
         }
     });
 
-    let (queue, resampler) = ready_rx.recv().map_err(|e| e.to_string())??;
+    let (queue, resampler, resampler_16k) = ready_rx.recv().map_err(|e| e.to_string())??;
     Ok(PlaybackHandle {
         _stop_tx: stop_tx,
         queue,
         resampler,
+        resampler_16k,
     })
 }
 

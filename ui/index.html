@@ -265,6 +265,24 @@
   }
   .modal h2 { font-size: 15px; font-weight: 600; }
   .hint { font-size: 11px; color: var(--text-dim); line-height: 1.4; }
+  .m-toggles {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 4px 8px; border-radius: 9px; background: rgba(255,255,255,0.035);
+    border: 1px solid rgba(255,255,255,0.09); font-size: 11px; color: var(--text-dim);
+  }
+  .tog-lbl { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+  .tog-lbl input { display: none; }
+  .tog-sw {
+    width: 28px; height: 15px; border-radius: 99px; background: rgba(255,255,255,0.16);
+    position: relative; transition: background 0.16s ease; flex-shrink: 0;
+  }
+  .tog-sw::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px;
+    border-radius: 50%; background: #cbd5e1; transition: transform 0.16s ease, background 0.16s ease;
+  }
+  .tog-lbl input:checked + .tog-sw { background: #34d399; }
+  .tog-lbl input:checked + .tog-sw::after { transform: translateX(13px); background: #0b0b0e; }
+  .tog-lbl input:checked ~ span:last-child { color: var(--text-main); }
   body.booting .setup-only,
   body.onboarding-mode .setup-only { display: none !important; }
   #onboarding-screen { display: none; flex-direction: column; flex: 1; min-height: 0; gap: 14px; }
@@ -407,6 +425,18 @@
         <button id="m-mute-mic" class="btn-glass" style="padding:5px 8px;font-size:11px;" data-i18n="mic_short" onclick="toggleMute('mic')">Микр</button>
         <button class="btn-primary stop" style="padding:5px 11px;font-size:11.5px;" data-i18n="off" onclick="toggleEngine()">Выкл</button>
       </div>
+    </div>
+    <div class="m-toggles">
+      <label class="tog-lbl">
+        <input id="tog-tr-mic" type="checkbox" checked onchange="toggleTranslateVoice('mic', this.checked)" />
+        <span class="tog-sw"></span>
+        <span data-i18n="tr_mic_tog">Мой перевод</span>
+      </label>
+      <label class="tog-lbl">
+        <input id="tog-tr-sys" type="checkbox" checked onchange="toggleTranslateVoice('sys', this.checked)" />
+        <span class="tog-sw"></span>
+        <span data-i18n="tr_sys_tog">Перевод собес.</span>
+      </label>
     </div>
     <div class="m-chat-wrap">
       <div id="meeting-chat" class="m-chat" onscroll="syncChatDots()"></div>
@@ -722,6 +752,10 @@ async function toggleEngine() {
     const res = await ipcCall("start_engine");
     if (res && res.ok) {
       STATE.running = true;
+      const tMic = document.getElementById("tog-tr-mic");
+      const tSys = document.getElementById("tog-tr-sys");
+      if (tMic) tMic.checked = true;
+      if (tSys) tSys.checked = true;
       btn.textContent = tr("stop");
       btn.classList.add("stop");
       document.body.classList.add("meeting-mode");
@@ -750,6 +784,10 @@ async function toggleMute(ch) {
   }
   await ipcCall("set_muted", { channel: ch, muted: STATE.cfg[ch].muted });
   await saveLiveSettings();
+}
+
+async function toggleTranslateVoice(ch, enabled) {
+  await ipcCall("set_translate_voice", { channel: ch, enabled: !!enabled });
 }
 
 async function togglePin() {
