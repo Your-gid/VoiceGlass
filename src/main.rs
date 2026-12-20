@@ -2,13 +2,14 @@
 
 mod audio;
 mod config;
+mod legend;
 mod live;
 mod policy;
 mod screen;
 
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
-use tao::dpi::LogicalSize;
+use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 #[cfg(target_os = "windows")]
@@ -387,7 +388,7 @@ fn main() {
     let pm_loop = preview_mic_lvl.clone();
     let ps_loop = preview_sys_lvl.clone();
     std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_millis(85));
+        std::thread::sleep(std::time::Duration::from_millis(120));
         if eng_meter.is_running() {
             emit_meter("status", eng_meter.status_json());
         } else {
@@ -500,11 +501,15 @@ fn main() {
 
                     match cmd {
                         "init" => {
-                            let c = cfg_arc.lock().unwrap().clone();
+                            let mut c = cfg_arc.lock().unwrap().clone();
+                            let legend_chars = c.legend_context.chars().count();
+                            // Keep full legend text in Rust only so WebView2 IPC stays instant.
+                            c.legend_context.clear();
                             let devs = list_audio_devices();
                             let hist = load_history();
                             reply = Some(json!({
                                 "config": c,
+                                "legend_chars": legend_chars,
                                 "devices": devs,
                                 "history": hist,
                                 "languages": languages_json(),
@@ -608,13 +613,21 @@ fn main() {
                             *archive_state.lock().unwrap() = None;
                         }
                         "save_settings" => {
-                            if let Ok(new_cfg) = serde_json::from_value::<AppConfig>(args) {
+                            if let Ok(mut new_cfg) = serde_json::from_value::<AppConfig>(args) {
+                                {
+                                    let mut cur = cfg_arc.lock().unwrap();
+                                    // Preserve legend_name/legend_context managed by load_legend_file/clear_legend.
+                                    new_cfg.legend_name = cur.legend_name.clone();
+                                    new_cfg.legend_context = cur.legend_context.clone();
+                                    *cur = new_cfg.clone();
+                                }
                                 save_config(&new_cfg);
-                                *cfg_arc.lock().unwrap() = new_cfg.clone();
                                 if !engine.is_running() {
                                     start_preview(&new_cfg);
                                 }
-                                reply = Some(serde_json::to_value(new_cfg).unwrap_or(json!({})));
+                                let mut js_cfg = new_cfg;
+                                js_cfg.legend_context.clear();
+                                reply = Some(serde_json::to_value(js_cfg).unwrap_or(json!({})));
                             }
                         }
                         "test_output" => {
@@ -701,6 +714,42 @@ fn main() {
                             engine.set_translate_voice(ch, enabled);
                             reply = Some(json!({ "ok": true }));
                         }
+                        "load_legend_file" => {
+                            let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("legend.txt");
+                            let data_b64 = args.get("data_b64").and_then(|v| v.as_str()).unwrap_or("");
+                            use base64::Engine as _;
+                            match base64::engine::general_purpose::STANDARD.decode(data_b64) {
+                                Ok(bytes) => match legend::extract_and_compress(name, &bytes) {
+                                    Ok(text) => {
+                                        let chars = text.chars().count();
+                                        {
+                                            let mut c = cfg_arc.lock().unwrap();
+                                            c.legend_name = name.to_string();
+                                            c.legend_context = text.clone();
+                                            save_config(&c);
+                                        }
+                                        engine.set_legend_context(text);
+                                        reply = Some(json!({ "ok": true, "name": name, "chars": chars }));
+                                    }
+                                    Err(e) => {
+                                        reply = Some(json!({ "ok": false, "error": e }));
+                                    }
+                                },
+                                Err(e) => {
+                                    reply = Some(json!({ "ok": false, "error": format!("Decode error: {e}") }));
+                                }
+                            }
+                        }
+                        "clear_legend" => {
+                            {
+                                let mut c = cfg_arc.lock().unwrap();
+                                c.legend_name.clear();
+                                c.legend_context.clear();
+                                save_config(&c);
+                            }
+                            engine.set_legend_context(String::new());
+                            reply = Some(json!({ "ok": true }));
+                        }
                         "set_copilot_auto" => {
                             let enabled = args.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
                             {
@@ -740,11 +789,29 @@ fn main() {
                                 window.set_maximized(false);
                             }
                             let pin = cfg_arc.lock().unwrap().always_on_top;
+                            let mon = window.current_monitor().or_else(|| window.primary_monitor());
+                            let (mx, my, mw, mh) = if let Some(m) = mon {
+                                let sf = m.scale_factor();
+                                let pos = m.position().to_logical::<f64>(sf);
+                                let sz = m.size().to_logical::<f64>(sf);
+                                (pos.x, pos.y, sz.width, sz.height)
+                            } else {
+                                (0.0, 0.0, 1920.0, 1080.0)
+                            };
                             if mode == "meeting" {
-                                window.set_inner_size(LogicalSize::new(420.0, 520.0));
+                                let w = (mw * 0.56).clamp(680.0, 1040.0);
+                                let h = (mh * 0.36).clamp(300.0, 420.0);
+                                // Place 2/3 of the window to the right of screen center (1/3 left of center)
+                                let x = (mx + (mw / 2.0) - (w / 3.0)).clamp(mx, (mx + mw - w).max(mx));
+                                let y = my + 4.0;
+                                window.set_inner_size(LogicalSize::new(w, h));
+                                window.set_outer_position(LogicalPosition::new(x, y));
                                 window.set_always_on_top(pin);
                             } else {
                                 window.set_inner_size(LogicalSize::new(920.0, 580.0));
+                                let x = mx + ((mw - 920.0) / 2.0).max(0.0);
+                                let y = my + ((mh - 580.0) / 2.0).max(0.0);
+                                window.set_outer_position(LogicalPosition::new(x, y));
                                 window.set_always_on_top(pin);
                             }
                             let op = cfg_arc.lock().unwrap().opacity;

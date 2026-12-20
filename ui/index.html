@@ -250,7 +250,38 @@
   .msg.copilot { align-self: stretch; max-width: 100%; background: rgba(255, 255, 255, 0.09); border-color: rgba(255, 255, 255, 0.22); }
   .msg.user-q { align-self: flex-end; background: rgba(255, 255, 255, 0.16); }
   .msg-meta { font-size: 10px; color: var(--text-dim); margin-bottom: 2px; }
-  .m-input-row { display: flex; gap: 6px; align-items: center; }
+  .m-input-row { display: flex; gap: 6px; align-items: center; flex-wrap: nowrap; }
+  .m-input-row #m-prompt { flex: 0 1 280px; min-width: 140px; }
+  .m-mid-bar {
+    flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px;
+    min-width: 0; cursor: grab;
+  }
+  .m-mid-bar:active { cursor: grabbing; }
+  .mic-rec-pill {
+    display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+    height: 28px; padding: 0 10px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.14);
+    flex-shrink: 0; min-width: 58px; cursor: pointer;
+    transition: border-color 140ms ease, background 140ms ease;
+  }
+  .mic-rec-pill.active {
+    background: rgba(52, 211, 153, 0.12);
+    border-color: rgba(52, 211, 153, 0.42);
+  }
+  .mic-eq-dot {
+    width: 3px; height: 16px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.45);
+    transform: scaleY(0.18); transform-origin: center;
+    will-change: transform;
+    transition: transform 80ms ease-out;
+  }
+  .mic-rec-pill.active .mic-eq-dot {
+    background: #34d399;
+  }
+  .m-toggles-bottom {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 8px 14px; flex-wrap: wrap; padding: 2px 4px 0 4px;
+  }
 
   /* Settings Modal */
   .modal-backdrop {
@@ -447,18 +478,38 @@
 
   <!-- Compact Meeting Overlay -->
   <div id="meeting-view">
-    <div class="m-head">
-      <div class="drag-area" style="gap:7px;" onmousedown="if(event.button===0 && !event.target.closest('button')) ipcSend('start_drag')" ondblclick="toggleMaximize()">
+    <div class="m-chat-wrap">
+      <div id="meeting-chat" class="m-chat" onscroll="onChatScroll()"></div>
+      <div id="m-dots" class="m-dots"></div>
+    </div>
+    <div id="m-copilot-card" class="m-copilot-card">
+      <div class="m-copilot-head">
+        <span>Copilot</span>
+        <button class="win-btn" style="width:18px;height:18px;font-size:10px;border-radius:5px;" onclick="document.getElementById('m-copilot-card').classList.remove('open')">✕</button>
+      </div>
+      <div id="m-copilot-body" class="m-copilot-body"></div>
+    </div>
+    <div class="m-input-row">
+      <input id="m-prompt" type="text" placeholder="Ввод" onkeydown="if(event.key==='Enter') askCopilotFromMeeting()" />
+      <div class="m-mid-bar" onmousedown="if(event.button===0 && !event.target.closest('button')) ipcSend('start_drag')" ondblclick="toggleMaximize()">
         <div class="pill" style="padding:3px 7px;"><span id="mdot-mic" class="dot"></span><span data-i18n="mic_short">Микр</span></div>
         <div class="pill" style="padding:3px 7px;"><span id="mdot-sys" class="dot"></span><span data-i18n="sound_pill">Звук</span></div>
         <div class="pill" style="padding:3px 7px;"><span id="mdot-copilot" class="dot"></span>Copilot</div>
+        <button id="m-mute-mic" class="btn-glass" style="padding:4px 9px;font-size:11px;" data-i18n="mic_short" onclick="toggleMute('mic')">Микр</button>
+        <button class="btn-primary stop" style="padding:4px 11px;font-size:11.5px;" data-i18n="off" onclick="toggleEngine()">Выкл</button>
       </div>
-      <div class="actions" style="gap:5px;">
-        <button id="m-mute-mic" class="btn-glass" style="padding:5px 8px;font-size:11px;" data-i18n="mic_short" onclick="toggleMute('mic')">Микр</button>
-        <button class="btn-primary stop" style="padding:5px 11px;font-size:11.5px;" data-i18n="off" onclick="toggleEngine()">Выкл</button>
+      <div id="mic-rec-pill" class="mic-rec-pill" title="Show buffered transcript" onclick="revealPendingMic()">
+        <span class="mic-eq-dot"></span>
+        <span class="mic-eq-dot"></span>
+        <span class="mic-eq-dot"></span>
+        <span class="mic-eq-dot"></span>
+        <span class="mic-eq-dot"></span>
+        <span class="mic-eq-dot"></span>
+        <span class="mic-eq-dot"></span>
       </div>
+      <button class="btn-glass" style="padding:5px 10px;" onclick="askCopilotFromMeeting()">✦</button>
     </div>
-    <div class="m-toggles" style="flex-wrap:wrap;gap:6px 10px;">
+    <div class="m-toggles m-toggles-bottom">
       <label class="tog-lbl">
         <input id="tog-tr-mic" type="checkbox" onchange="toggleTranslateVoice('mic', this.checked)" />
         <span class="tog-sw"></span>
@@ -474,21 +525,6 @@
         <span class="tog-sw"></span>
         <span data-i18n="auto_hint_tog">Auto-hints</span>
       </label>
-    </div>
-    <div class="m-chat-wrap">
-      <div id="meeting-chat" class="m-chat" onscroll="syncChatDots()"></div>
-      <div id="m-dots" class="m-dots"></div>
-    </div>
-    <div id="m-copilot-card" class="m-copilot-card">
-      <div class="m-copilot-head">
-        <span>Copilot</span>
-        <button class="win-btn" style="width:18px;height:18px;font-size:10px;border-radius:5px;" onclick="document.getElementById('m-copilot-card').classList.remove('open')">✕</button>
-      </div>
-      <div id="m-copilot-body" class="m-copilot-body"></div>
-    </div>
-    <div class="m-input-row">
-      <input id="m-prompt" type="text" placeholder="Ввод" onkeydown="if(event.key==='Enter') askCopilotFromMeeting()" />
-      <button class="btn-glass" style="padding:6px 10px;" onclick="askCopilotFromMeeting()">✦</button>
     </div>
   </div>
 </div>
@@ -534,6 +570,15 @@
     <div class="field" style="width:100%;">
       <label data-i18n="shot_prompt_lbl">Screenshot prompt (Ctrl+H)</label>
       <textarea id="cfg-shot-prompt" rows="3" style="width:100%;display:block;box-sizing:border-box;resize:none;min-height:70px;max-height:110px;line-height:1.38;background:rgba(255,255,255,0.05);color:var(--text-main);border:1px solid var(--glass-border);border-radius:10px;padding:7px 10px;font-family:inherit;font-size:11.5px;outline:none;"></textarea>
+    </div>
+    <div class="field" style="width:100%;">
+      <label>Контекст / Легенда (PDF, DOCX, TXT, JSON…)</label>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <input id="cfg-legend-file" type="file" accept=".pdf,.docx,.txt,.md,.json,.csv,.yaml,.yml,.xml,.html,.htm,.log" style="display:none;" onchange="uploadLegendFile(this)" />
+        <button class="btn-glass" style="padding:6px 12px;font-size:11.5px;white-space:nowrap;" onclick="document.getElementById('cfg-legend-file').click()">Загрузить файл</button>
+        <span id="cfg-legend-status" class="hint" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Не загружен</span>
+        <button id="cfg-legend-clear" class="win-btn" style="width:24px;height:24px;font-size:11px;display:none;" title="Очистить" onclick="clearLegendFile()">✕</button>
+      </div>
     </div>
     <div id="vbcable-box" class="actions" style="justify-content:space-between;display:none;">
       <span id="vbcable-status" class="hint"></span>
@@ -668,6 +713,8 @@ async function initApp() {
   if (ahEl) ahEl.checked = !!STATE.cfg.copilot_auto;
   const spEl = document.getElementById("cfg-shot-prompt");
   if (spEl) spEl.value = STATE.cfg.screenshot_prompt || "";
+  STATE.legendChars = Number(data.legend_chars || 0);
+  updateLegendUi(STATE.cfg.legend_name || "", STATE.legendChars);
 
   updateApiDots();
   STATE.history = data.history || [];
@@ -754,6 +801,7 @@ function collectConfig() {
   cfg.sys.output_device = strOrNull(document.getElementById("sys-out").value);
   const ah = document.getElementById("tog-auto-hint");
   if (ah) cfg.copilot_auto = ah.checked;
+  cfg.legend_context = "";
   return cfg;
 }
 
@@ -796,6 +844,12 @@ async function toggleEngine() {
     const mCard = document.getElementById("m-copilot-card");
     const mBody = document.getElementById("m-copilot-body");
     if (mChat) mChat.innerHTML = "";
+    _hintScrollLocked = false;
+    _hintStreaming = false;
+    _pendingMicText = "";
+    _pendingMicLabel = "";
+    const rp = document.getElementById("mic-rec-pill");
+    if (rp) rp.classList.remove("active");
     if (mDots) mDots.innerHTML = "";
     if (mCard) mCard.classList.remove("open");
     if (mBody) mBody.textContent = "";
@@ -816,6 +870,7 @@ async function toggleEngine() {
     }
   } else {
     await ipcCall("stop_engine");
+    revealPendingMic();
     STATE.running = false;
     btn.textContent = tr("start");
     btn.classList.remove("stop");
@@ -966,6 +1021,127 @@ function syncChatDots() {
   });
 }
 
+let _hintScrollLocked = false;
+let _hintStreaming = false;
+
+function isChatNearBottom(chat) {
+  if (!chat) return true;
+  return (chat.scrollHeight - chat.scrollTop - chat.clientHeight) < 38;
+}
+
+function onChatScroll() {
+  const chat = document.getElementById("meeting-chat");
+  if (chat && isChatNearBottom(chat) && !_hintStreaming) {
+    _hintScrollLocked = false;
+  }
+  syncChatDots();
+}
+
+function smartScrollChat(fromHint) {
+  const chat = document.getElementById("meeting-chat");
+  if (!chat) return;
+  const autoHintsOn = document.getElementById("tog-auto-hint") && document.getElementById("tog-auto-hint").checked;
+  if (!autoHintsOn) {
+    if (isChatNearBottom(chat)) chat.scrollTop = chat.scrollHeight;
+    syncChatDots();
+    return;
+  }
+  if (fromHint) {
+    // Keep the currently streaming/active hint visible if user hasn't scrolled up to an older hint
+    if (isChatNearBottom(chat)) chat.scrollTop = chat.scrollHeight;
+  } else if (!_hintScrollLocked && !_hintStreaming && isChatNearBottom(chat)) {
+    chat.scrollTop = chat.scrollHeight;
+  }
+  syncChatDots();
+}
+
+let _pendingMicText = "";
+let _pendingMicLabel = "";
+
+function revealPendingMic() {
+  const txt = (_pendingMicText || "").trim();
+  if (!txt) return;
+  const lbl = _pendingMicLabel || tr("you");
+  _pendingMicText = "";
+  _pendingMicLabel = "";
+  const pill = document.getElementById("mic-rec-pill");
+  if (pill) pill.classList.remove("active");
+  appendMeetingMsg("mic", lbl, txt);
+}
+
+function updateLegendUi(name, chars) {
+  const st = document.getElementById("cfg-legend-status");
+  const clr = document.getElementById("cfg-legend-clear");
+  if (!st) return;
+  if (name && chars > 0) {
+    st.textContent = `${name} · ${(chars / 1000).toFixed(1)}k chars`;
+    if (clr) clr.style.display = "inline-flex";
+  } else {
+    st.textContent = "Не загружен";
+    if (clr) clr.style.display = "none";
+  }
+}
+
+function uploadLegendFile(input) {
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  const st = document.getElementById("cfg-legend-status");
+  if (st) st.textContent = "Обработка...";
+  const reader = new FileReader();
+  reader.onload = async () => {
+    const resStr = String(reader.result || "");
+    const b64 = resStr.includes(",") ? resStr.split(",")[1] : resStr;
+    const res = await ipcCall("load_legend_file", { name: file.name, data_b64: b64 });
+    input.value = "";
+    if (res && res.ok) {
+      STATE.legendChars = res.chars || 0;
+      if (STATE.cfg) {
+        STATE.cfg.legend_name = res.name;
+        STATE.cfg.legend_context = "";
+      }
+      updateLegendUi(res.name, STATE.legendChars);
+    } else {
+      if (st) st.textContent = "Ошибка: " + ((res && res.error) || "не удалось прочитать");
+    }
+  };
+  reader.readAsDataURL(file);
+}
+
+async function clearLegendFile() {
+  await ipcCall("clear_legend");
+  STATE.legendChars = 0;
+  if (STATE.cfg) {
+    STATE.cfg.legend_name = "";
+    STATE.cfg.legend_context = "";
+  }
+  updateLegendUi("", 0);
+}
+
+let _lastEqActive = false;
+let _lastEqLvl = -1;
+function driveMicEqWave(micNorm) {
+  const pill = document.getElementById("mic-rec-pill");
+  if (!pill) return;
+  const lvl = Math.min(1, Math.max(0, micNorm || 0));
+  const active = lvl > 0.03 || _pendingMicText.length > 0;
+  if (active !== _lastEqActive) {
+    pill.classList.toggle("active", active);
+    _lastEqActive = active;
+  }
+  // Skip GPU/DOM work entirely when silent and unchanged
+  if (lvl <= 0.03 && _lastEqLvl <= 0.03) return;
+  _lastEqLvl = lvl;
+  const dots = pill.querySelectorAll(".mic-eq-dot");
+  const mults = [0.42, 0.72, 1.0, 0.85, 0.96, 0.68, 0.45];
+  dots.forEach((dot, idx) => {
+    const jitter = 0.8 + Math.random() * 0.4;
+    const scale = lvl > 0.03
+      ? Math.min(1.0, Math.max(0.18, lvl * mults[idx % mults.length] * jitter))
+      : (_pendingMicText.length > 0 ? 0.28 : 0.18);
+    dot.style.transform = `scaleY(${scale.toFixed(2)})`;
+  });
+}
+
 function appendMeetingMsg(cls, label, text) {
   const chat = document.getElementById("meeting-chat");
   if (!chat) return;
@@ -976,8 +1152,7 @@ function appendMeetingMsg(cls, label, text) {
   el.appendChild(meta); el.appendChild(body);
   chat.appendChild(el);
   while (chat.children.length > 50) chat.removeChild(chat.firstChild);
-  chat.scrollTop = chat.scrollHeight;
-  syncChatDots();
+  smartScrollChat(false);
 }
 
 let _devPollTimer = null;
@@ -1124,6 +1299,7 @@ function updateMeters(levels) {
   const st = document.getElementById("lvl-txt-sys");
   if (mt) mt.textContent = m > 3 ? tr("signal") : tr("silence");
   if (st) st.textContent = s > 3 ? tr("signal") : tr("silence");
+  driveMicEqWave(levels.mic || 0);
 }
 
 window.onVoiceGlassEvent = function(ev, payload) {
@@ -1151,19 +1327,27 @@ window.onVoiceGlassEvent = function(ev, payload) {
     const wantKind = trOn ? "out" : "in";
     if (payload.kind === wantKind) {
       const mChat = document.getElementById("meeting-chat");
-      const lastM = mChat && mChat.lastElementChild;
-      const mKey = payload.channel + "-" + wantKind;
-      if (lastM && lastM.dataset.mkey === mKey) {
-        lastM.querySelector(".msg-body").textContent += payload.text;
-        if (payload.channel === "sys" && payload.turn_id) lastM.dataset.turnId = String(payload.turn_id);
-        mChat.scrollTop = mChat.scrollHeight;
-        syncChatDots();
+      if (payload.channel === "mic") {
+        // Keep user speech buffered in the bottom equalizer pill until the other speaker starts talking.
+        _pendingMicLabel = micTrOn ? tr("you_tr") : tr("you");
+        _pendingMicText += payload.text;
+        const pill = document.getElementById("mic-rec-pill");
+        if (pill) pill.classList.add("active");
       } else {
-        const lbl = payload.channel === "mic" ? (micTrOn ? tr("you_tr") : tr("you")) : (sysTrOn ? tr("partner_tr") : tr("partner_lbl"));
-        appendMeetingMsg(payload.channel, lbl, payload.text);
-        if (mChat && mChat.lastElementChild) {
-          mChat.lastElementChild.dataset.mkey = mKey;
-          if (payload.channel === "sys" && payload.turn_id) mChat.lastElementChild.dataset.turnId = String(payload.turn_id);
+        revealPendingMic();
+        const lastM = mChat && mChat.lastElementChild;
+        const mKey = payload.channel + "-" + wantKind;
+        if (lastM && lastM.dataset.mkey === mKey) {
+          lastM.querySelector(".msg-body").textContent += payload.text;
+          if (payload.turn_id) lastM.dataset.turnId = String(payload.turn_id);
+          smartScrollChat(false);
+        } else {
+          const lbl = sysTrOn ? tr("partner_tr") : tr("partner_lbl");
+          appendMeetingMsg(payload.channel, lbl, payload.text);
+          if (mChat && mChat.lastElementChild) {
+            mChat.lastElementChild.dataset.mkey = mKey;
+            if (payload.turn_id) mChat.lastElementChild.dataset.turnId = String(payload.turn_id);
+          }
         }
       }
     }
@@ -1195,17 +1379,29 @@ window.onVoiceGlassEvent = function(ev, payload) {
     }
     const hBody = hintBox.querySelector(".inline-hint-body");
     if (payload.state === "thinking") {
+      _hintStreaming = true;
+      _hintScrollLocked = true;
       if (!hBody.dataset.hasText) {
         hBody.textContent = tr("thinking");
       }
-    } else if (payload.state === "streaming" || payload.state === "done") {
+    } else if (payload.state === "streaming") {
+      _hintStreaming = true;
+      _hintScrollLocked = true;
+      const nextTxt = (payload.text || "").trim();
+      if (nextTxt) {
+        hBody.dataset.hasText = "1";
+        renderRichText(hBody, nextTxt);
+      }
+    } else if (payload.state === "done") {
+      _hintStreaming = false;
+      _hintScrollLocked = true;
       const nextTxt = (payload.text || "").trim();
       if (nextTxt) {
         hBody.dataset.hasText = "1";
         renderRichText(hBody, nextTxt);
       }
     }
-    mChat.scrollTop = mChat.scrollHeight;
+    smartScrollChat(true);
   } else if (ev === "copilot") {
     const txt = payload.state === "thinking" ? tr("thinking") : (payload.text || "...");
     const card = document.getElementById("m-copilot-card");

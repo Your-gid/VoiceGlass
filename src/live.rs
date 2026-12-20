@@ -45,6 +45,7 @@ pub struct EngineController {
     call_messages: Arc<Mutex<Vec<CallMessage>>>,
     call_title: Arc<Mutex<String>>,
     spoken_lang: Arc<Mutex<String>>,
+    legend_context: Arc<Mutex<String>>,
     copilot_tx: Arc<Mutex<Option<mpsc::UnboundedSender<CopilotMsg>>>>,
     auto_hint_tx: Arc<Mutex<Option<mpsc::UnboundedSender<AutoHintReq>>>>,
     auto_hint_busy: Arc<AtomicBool>,
@@ -73,6 +74,7 @@ impl EngineController {
             call_messages: Arc::new(Mutex::new(Vec::new())),
             call_title: Arc::new(Mutex::new(String::new())),
             spoken_lang: Arc::new(Mutex::new("ru".into())),
+            legend_context: Arc::new(Mutex::new(String::new())),
             copilot_tx: Arc::new(Mutex::new(None)),
             auto_hint_tx: Arc::new(Mutex::new(None)),
             auto_hint_busy: Arc::new(AtomicBool::new(false)),
@@ -105,6 +107,10 @@ impl EngineController {
         self.copilot_auto.store(enabled, Ordering::Relaxed);
     }
 
+    pub fn set_legend_context(&self, text: String) {
+        *self.legend_context.lock().unwrap() = text;
+    }
+
     pub fn status_json(&self) -> Value {
         let ws = self.ws_status.lock().unwrap().clone();
         let ml = *self.mic_level.lock().unwrap();
@@ -128,9 +134,17 @@ impl EngineController {
             ctx_str = fallback_ctx.trim().to_string();
         }
         let sp_lang = self.spoken_lang.lock().unwrap().clone();
+        let full_legend = self.legend_context.lock().unwrap().clone();
+        let legend_query = format!("{} {}", prompt.trim(), ctx_str);
+        let legend_snip = crate::legend::build_legend_snippet(&full_legend, &legend_query, 2400);
+        let legend_block = if legend_snip.is_empty() {
+            String::new()
+        } else {
+            format!("\n\n[User]'s Legend / Resume (stay strictly consistent with these facts; never invent unrelated roles):\n{legend_snip}\n")
+        };
         let full = if prompt.trim().is_empty() {
             let ask_line = format!(
-                "Reply language: {sp_lang}. Act as [User]'s strategic call coach. Do NOT repeat the basic answer [User] already gave. Instead, based on the whole conversation:\n\
+                "Reply language: {sp_lang}. Act as [User]'s strategic call coach. Do NOT repeat the basic answer [User] already gave. Instead, based on the whole conversation and [User]'s legend:{legend_block}\n\
                 1) Point out any important nuance [User] hasn't mentioned yet (if any), and\n\
                 2) Suggest how [User] should continue the conversation or a sharp follow-up question [User] can ask [OtherSpeaker] next (in {sp_lang})."
             );
@@ -142,9 +156,9 @@ impl EngineController {
         } else {
             let q = prompt.trim();
             if ctx_str.is_empty() {
-                format!("User speech lang: {sp_lang}.\nQuestion from [User] to Copilot: {q}")
+                format!("User speech lang: {sp_lang}.{legend_block}\nQuestion from [User] to Copilot: {q}")
             } else {
-                format!("User speech lang: {sp_lang}.\nCall transcript:\n{ctx_str}\n\nQuestion from [User] to Copilot: {q}")
+                format!("User speech lang: {sp_lang}.{legend_block}\nCall transcript:\n{ctx_str}\n\nQuestion from [User] to Copilot: {q}")
             }
         };
         log_live(&format!("[COPILOT ASK] len={} ctx_len={}", full.len(), ctx_str.len()));
@@ -197,6 +211,7 @@ impl EngineController {
             cfg.mic.dst_lang.to_uppercase()
         );
         *self.spoken_lang.lock().unwrap() = cfg.ui_lang.clone();
+        *self.legend_context.lock().unwrap() = cfg.legend_context.clone();
 
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
         *self.stop_tx.lock().unwrap() = Some(stop_tx);
@@ -229,6 +244,7 @@ impl EngineController {
         let emit = self.emit.clone();
         let ah_tx_auto = self.auto_hint_tx.clone();
         let ah_busy_flag = self.auto_hint_busy.clone();
+        let legend_ctx_arc = self.legend_context.clone();
 
         std::thread::spawn(move || {
             let rt = tokio::runtime::Builder::new_multi_thread()
@@ -312,12 +328,13 @@ impl EngineController {
                     // Dedicated 4th WebSocket for non-blocking inline auto-hints under speaker messages
                     let keys_ah = keys.clone();
                     let sp_lang_ah = cfg.ui_lang.clone();
+                    let legend_ah = legend_ctx_arc;
                     let running_ah = running.clone();
                     let emit_ah = emit.clone();
                     let ah_busy_w = ah_busy_flag.clone();
                     let stop_rx_ah = stop_rx.clone();
                     handles.push(tokio::spawn(async move {
-                        run_auto_hint(keys_ah, sp_lang_ah, ah_rx, ah_busy_w, running_ah, emit_ah, stop_rx_ah).await;
+                        run_auto_hint(keys_ah, sp_lang_ah, legend_ah, ah_rx, ah_busy_w, running_ah, emit_ah, stop_rx_ah).await;
                     }));
                 }
 
@@ -392,8 +409,8 @@ fn build_setup_msg(engine_model: &str, _ch_name: &str, ch: &ChannelConfig) -> Va
             "disabled": false,
             "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
             "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
-            "prefixPaddingMs": 60,
-            "silenceDurationMs": 250
+            "prefixPaddingMs": 30,
+            "silenceDurationMs": 120
         }
     });
 
@@ -505,7 +522,7 @@ async fn run_channel(
             return;
         }
     };
-    let (audio_tx, mut audio_rx) = mpsc::channel::<Vec<u8>>(32);
+    let (audio_tx, mut audio_rx) = mpsc::channel::<Vec<u8>>(12);
     let _cap = match start_capture(
         in_dev.as_deref(),
         is_loopback,
@@ -630,7 +647,7 @@ async fn run_channel(
                     if ch_name == "sys" && copilot_auto.load(Ordering::Relaxed) {
                         if let Some((turn_id, full_turn)) = current_sys_turn(&transcript_log) {
                             let ft = full_turn.trim();
-                            let ready = ft.contains('?') || ((ft.ends_with('.') || ft.ends_with('!')) && ft.len() >= 45) || ft.len() >= 65;
+                            let ready = (ft.contains('?') && ft.len() >= 28) || ((ft.ends_with('.') || ft.ends_with('!')) && ft.len() >= 45) || ft.len() >= 70;
                             if turn_id != last_hint_turn_id && ready {
                                 last_hint_turn_id = turn_id;
                                 dispatch_auto_hint(turn_id, full_turn, &transcript_log, &auto_hint_tx, &auto_hint_busy);
@@ -649,15 +666,11 @@ async fn run_channel(
                         pb.clear();
                         prev_tr_voice = cur_tr_voice;
                     }
-                    let msg = json!({
-                        "realtimeInput": {
-                            "audio": {
-                                "mimeType": "audio/pcm;rate=16000",
-                                "data": B64.encode(&pcm)
-                            }
-                        }
-                    });
-                    if write.send(Message::Text(msg.to_string().into())).await.is_err() {
+                    let b64 = B64.encode(&pcm);
+                    let msg = format!(
+                        r#"{{"realtimeInput":{{"audio":{{"mimeType":"audio/pcm;rate=16000","data":"{b64}"}}}}}}"#
+                    );
+                    if write.send(Message::Text(msg.into())).await.is_err() {
                         break;
                     }
                 }
@@ -698,9 +711,9 @@ async fn run_channel(
                                     emit("transcript", json!({ "channel": ch_name, "kind": "in", "text": t, "turn_id": turn_id }));
                                     if ch_name == "sys" && copilot_auto.load(Ordering::Relaxed) {
                                         let ft = full_turn.trim();
-                                        let ready = ft.contains('?') || ((ft.ends_with('.') || ft.ends_with('!')) && ft.len() >= 45) || ft.len() >= 65;
+                                        let ready = (ft.contains('?') && ft.len() >= 28) || ((ft.ends_with('.') || ft.ends_with('!')) && ft.len() >= 45) || ft.len() >= 70;
                                         if turn_id != last_hint_turn_id && ready {
-                                            hint_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(1250));
+                                            hint_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(900));
                                         }
                                     }
                                     let mut cm = call_messages.lock().unwrap();
@@ -723,9 +736,9 @@ async fn run_channel(
                                     emit("transcript", json!({ "channel": ch_name, "kind": "out", "text": t, "turn_id": turn_id }));
                                     if ch_name == "sys" && copilot_auto.load(Ordering::Relaxed) {
                                         let ft = full_turn.trim();
-                                        let ready = ft.contains('?') || ((ft.ends_with('.') || ft.ends_with('!')) && ft.len() >= 45) || ft.len() >= 65;
+                                        let ready = (ft.contains('?') && ft.len() >= 28) || ((ft.ends_with('.') || ft.ends_with('!')) && ft.len() >= 45) || ft.len() >= 70;
                                         if turn_id != last_hint_turn_id && ready {
-                                            hint_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(1250));
+                                            hint_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(900));
                                         }
                                     }
                                     let mut cm = call_messages.lock().unwrap();
@@ -745,10 +758,9 @@ async fn run_channel(
                             if ch_name == "sys" && sc.get("turnComplete").and_then(|x| x.as_bool()).unwrap_or(false) && copilot_auto.load(Ordering::Relaxed) {
                                 if let Some((turn_id, full_turn)) = current_sys_turn(&transcript_log) {
                                     let ft = full_turn.trim();
-                                    let ready = ft.contains('?') || ((ft.ends_with('.') || ft.ends_with('!')) && ft.len() >= 45) || ft.len() >= 65;
+                                    let ready = (ft.contains('?') && ft.len() >= 28) || ((ft.ends_with('.') || ft.ends_with('!')) && ft.len() >= 45) || ft.len() >= 70;
                                     if turn_id != last_hint_turn_id && ready {
-                                        // Brief 500ms grace period on turnComplete so a quick follow-up question in the same breath is included.
-                                        hint_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(500));
+                                        hint_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(350));
                                     }
                                 }
                             }
@@ -873,9 +885,29 @@ fn dispatch_auto_hint(
     }
 }
 
+fn build_hint_prompt(req: &AutoHintReq, legend_full: &str) -> String {
+    let query = format!("{} {}", req.full_turn, req.context);
+    let legend_snip = crate::legend::build_legend_snippet(legend_full, &query, 2200);
+    let mut s = String::new();
+    if !legend_snip.is_empty() {
+        s.push_str("[User]'s Legend / Resume facts (strictly stay consistent; cite only when relevant):\n");
+        s.push_str(&legend_snip);
+        s.push_str("\n\n");
+    }
+    if !req.context.is_empty() {
+        s.push_str("Previous call context:\n");
+        s.push_str(&req.context);
+        s.push_str("\n\n");
+    }
+    s.push_str("Latest [OtherSpeaker] message (answer ONLY this message fully & politely):\n");
+    s.push_str(&req.full_turn);
+    s
+}
+
 async fn run_auto_hint(
     keys: Vec<String>,
     spoken_lang: String,
+    legend_arc: Arc<Mutex<String>>,
     mut rx: mpsc::UnboundedReceiver<AutoHintReq>,
     auto_hint_busy: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
@@ -914,10 +946,11 @@ async fn run_auto_hint(
                     "parts": [{
                         "text": format!(
                             "You are [User]'s professional live-call Copilot. [OtherSpeaker] is talking to [User], NEVER to you.\n\
-                            Output a polite, clear, and thorough ready-to-say spoken answer in '{spoken_lang}' that [User] can say directly to [OtherSpeaker].\n\
-                            You MUST fully answer EVERY question, comparison, and technical detail in [OtherSpeaker]'s message — never skip the 2nd or 3rd part and never cut the answer short.\n\
-                            Tone: polite, respectful, and competent — like an experienced specialist explaining clearly in a professional interview or meeting (never slangy or overly familiar like 'смотри'/'штука', and never robotic).\n\
-                            NEVER act as a chat partner, NEVER say 'ask me' or 'wait', and NEVER repeat the question."
+                            Output a polite, clear, natural, and thorough ready-to-say spoken answer in '{spoken_lang}' that [User] can say directly to [OtherSpeaker].\n\
+                            You MUST fully answer EVERY question, comparison, and technical detail in [OtherSpeaker]'s message — never skip the 2nd or 3rd part.\n\
+                            Stay strictly consistent with [User]'s Legend/Resume when provided (never invent projects or roles contradicting it).\n\
+                            Tone: polite, respectful, alive, and competent — never robotic, never slangy.\n\
+                            NEVER act as a chat partner, NEVER say 'I am ready to discuss' / 'please clarify what interests you' / 'ask me' / 'wait', and NEVER repeat the question."
                         )
                     }]
                 }
@@ -940,14 +973,8 @@ async fn run_auto_hint(
                 active_turn_id = req.turn_id;
                 auto_hint_busy.store(true, Ordering::Relaxed);
                 emit("inline_hint", json!({ "turn_id": active_turn_id, "state": "thinking", "text": "" }));
-                let full_prompt = if req.context.is_empty() {
-                    format!("Latest [OtherSpeaker] message:\n{}", req.full_turn)
-                } else {
-                    format!(
-                        "Previous call context:\n{}\n\nLatest [OtherSpeaker] message (answer ONLY this):\n{}",
-                        req.context, req.full_turn
-                    )
-                };
+                let leg = legend_arc.lock().unwrap().clone();
+                let full_prompt = build_hint_prompt(&req, &leg);
                 let msg = json!({
                     "clientContent": {
                         "turns": [{ "role": "user", "parts": [{ "text": full_prompt }] }],
@@ -969,14 +996,8 @@ async fn run_auto_hint(
                     active_turn_id = req.turn_id;
                     auto_hint_busy.store(true, Ordering::Relaxed);
                     emit("inline_hint", json!({ "turn_id": active_turn_id, "state": "thinking", "text": "" }));
-                    let full_prompt = if req.context.is_empty() {
-                        format!("Latest [OtherSpeaker] message:\n{}", req.full_turn)
-                    } else {
-                        format!(
-                            "Previous call context:\n{}\n\nLatest [OtherSpeaker] message (answer ONLY this):\n{}",
-                            req.context, req.full_turn
-                        )
-                    };
+                    let leg = legend_arc.lock().unwrap().clone();
+                    let full_prompt = build_hint_prompt(&req, &leg);
                     let msg = json!({
                         "clientContent": {
                             "turns": [{ "role": "user", "parts": [{ "text": full_prompt }] }],
@@ -1022,7 +1043,7 @@ async fn run_auto_hint(
             }
         }
         key_idx += 1;
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     auto_hint_busy.store(false, Ordering::Relaxed);
 }
@@ -1073,9 +1094,9 @@ async fn run_copilot(
                 "systemInstruction": {
                     "parts": [{
                         "text": format!(
-                            "You are [User]'s strategic live-call Copilot & conversation guide. The transcript is a call between [User] and [OtherSpeaker]; [User] is NEVER speaking to you in the transcript. Always stay on [User]'s side. User speaks '{spoken_lang}'.\n\
+                            "You are [User]'s strategic live-call Copilot & conversation guide. The transcript is a call between [User] and [OtherSpeaker]; [User] is NEVER speaking to you in the transcript. Always stay on [User]'s side and strictly consistent with [User]'s Legend/Resume when provided. User speaks '{spoken_lang}'.\n\
                             1) When [User] clicks the quick-guide button (no typed question), NEVER repeat what [User] already said. Instead, guide [User] on how to steer the conversation next: highlight any key gap/nuance to add, and propose a smart continuation or follow-up question to ask [OtherSpeaker], in '{spoken_lang}'.\n\
-                            2) When [User] asks you a direct question, answer thoroughly and clearly in '{lang}' using the call context."
+                            2) When [User] asks you a direct question, answer thoroughly and clearly in '{lang}' using the call context and legend."
                         )
                     }]
                 }

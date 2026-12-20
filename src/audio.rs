@@ -374,8 +374,8 @@ impl PlaybackHandle {
             rs.process(&mono, &mut resampled);
         }
         if let Ok(mut q) = self.queue.lock() {
-            // Cap buffer at ~1.5s to prevent runaway lag
-            while q.len() > 72000 {
+            // Cap buffer at ~1.0s to prevent runaway lag
+            while q.len() > 48000 {
                 q.pop_front();
             }
             q.extend(resampled);
