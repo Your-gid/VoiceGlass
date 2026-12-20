@@ -410,10 +410,10 @@ fn main() {
                 }
             }
             Event::UserEvent(UserEvent::TogglePinTop) => {
-                let next_pin = {
+                let (next_pin, op, excl) = {
                     let mut c = cfg_arc.lock().unwrap();
                     c.always_on_top = !c.always_on_top;
-                    c.always_on_top
+                    (c.always_on_top, c.opacity, c.exclude_from_capture)
                 };
                 window.set_minimized(false);
                 window.set_visible(true);
@@ -433,11 +433,17 @@ fn main() {
                         }
                     }
                 }
+                apply_opacity(&window, op);
+                apply_capture_exclude(&window, excl);
             }
             Event::UserEvent(UserEvent::BringToFront) => {
                 window.set_minimized(false);
                 window.set_visible(true);
                 window.set_focus();
+                let (pin, op, excl) = {
+                    let c = cfg_arc.lock().unwrap();
+                    (c.always_on_top, c.opacity, c.exclude_from_capture)
+                };
                 #[cfg(target_os = "windows")]
                 {
                     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -447,12 +453,14 @@ fn main() {
                     let h = window.hwnd() as HWND;
                     unsafe {
                         let _ = SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
-                        if !cfg_arc.lock().unwrap().always_on_top {
+                        if !pin {
                             let _ = SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
                         }
                         let _ = SetForegroundWindow(h);
                     }
                 }
+                apply_opacity(&window, op);
+                apply_capture_exclude(&window, excl);
             }
             Event::UserEvent(UserEvent::HotkeyScreenshot) => {
                 let cur_cfg = cfg_arc.lock().unwrap().clone();
@@ -780,7 +788,13 @@ fn main() {
                         }
                         "set_always_on_top" => {
                             let flag = args.get("flag").and_then(|v| v.as_bool()).unwrap_or(false);
+                            let (op, excl) = {
+                                let c = cfg_arc.lock().unwrap();
+                                (c.opacity, c.exclude_from_capture)
+                            };
                             window.set_always_on_top(flag);
+                            apply_opacity(&window, op);
+                            apply_capture_exclude(&window, excl);
                             reply = Some(json!({ "ok": true }));
                         }
                         "set_window_mode" => {
