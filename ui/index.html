@@ -498,7 +498,7 @@
         <button id="m-mute-mic" class="btn-glass" style="padding:4px 9px;font-size:11px;" data-i18n="mic_short" onclick="toggleMute('mic')">Микр</button>
         <button class="btn-primary stop" style="padding:4px 11px;font-size:11.5px;" data-i18n="off" onclick="toggleEngine()">Выкл</button>
       </div>
-      <div id="mic-rec-pill" class="mic-rec-pill" title="Show buffered transcript" onclick="revealPendingMic()">
+      <div id="mic-rec-pill" class="mic-rec-pill" data-i18n-title="rec_pill_tip" title="Show buffered transcript" onclick="revealPendingMic()">
         <span class="mic-eq-dot"></span>
         <span class="mic-eq-dot"></span>
         <span class="mic-eq-dot"></span>
@@ -572,12 +572,12 @@
       <textarea id="cfg-shot-prompt" rows="3" style="width:100%;display:block;box-sizing:border-box;resize:none;min-height:70px;max-height:110px;line-height:1.38;background:rgba(255,255,255,0.05);color:var(--text-main);border:1px solid var(--glass-border);border-radius:10px;padding:7px 10px;font-family:inherit;font-size:11.5px;outline:none;"></textarea>
     </div>
     <div class="field" style="width:100%;">
-      <label>Контекст / Легенда (PDF, DOCX, TXT, JSON…)</label>
+      <label data-i18n="legend_lbl">Контекст / Легенда (PDF, DOCX, TXT, JSON…)</label>
       <div style="display:flex;align-items:center;gap:8px;">
         <input id="cfg-legend-file" type="file" accept=".pdf,.docx,.txt,.md,.json,.csv,.yaml,.yml,.xml,.html,.htm,.log" style="display:none;" onchange="uploadLegendFile(this)" />
-        <button class="btn-glass" style="padding:6px 12px;font-size:11.5px;white-space:nowrap;" onclick="document.getElementById('cfg-legend-file').click()">Загрузить файл</button>
-        <span id="cfg-legend-status" class="hint" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Не загружен</span>
-        <button id="cfg-legend-clear" class="win-btn" style="width:24px;height:24px;font-size:11px;display:none;" title="Очистить" onclick="clearLegendFile()">✕</button>
+        <button class="btn-glass" style="padding:6px 12px;font-size:11.5px;white-space:nowrap;" data-i18n="legend_upload" onclick="document.getElementById('cfg-legend-file').click()">Загрузить файл</button>
+        <span id="cfg-legend-status" class="hint" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+        <button id="cfg-legend-clear" class="win-btn" style="width:24px;height:24px;font-size:11px;display:none;" data-i18n-title="legend_clear" title="Очистить" onclick="clearLegendFile()">✕</button>
       </div>
     </div>
     <div id="vbcable-box" class="actions" style="justify-content:space-between;display:none;">
@@ -638,6 +638,9 @@ function applyI18n(lang) {
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     el.textContent = tr(el.dataset.i18n);
   });
+  document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+    el.title = tr(el.dataset.i18nTitle);
+  });
   const btn = document.getElementById("btn-toggle");
   if (btn) btn.textContent = STATE.running ? tr("stop") : tr("start");
   const mm = document.getElementById("btn-mute-mic");
@@ -646,6 +649,8 @@ function applyI18n(lang) {
   if (mp) mp.placeholder = tr("input_ph");
   renderVoices();
   renderHistory(STATE.history || []);
+  updateLegendUi((STATE.cfg && STATE.cfg.legend_name) || "", STATE.legendChars || 0);
+  checkBtConflict();
 }
 
 function fillSelect(el, items, valueKey, labelKey, selected) {
@@ -815,10 +820,13 @@ function checkBtConflict() {
   const micIn = document.getElementById("mic-in").value || "";
   const sysOut = document.getElementById("sys-out").value || "";
   const el = document.getElementById("err-banner");
+  if (!el) return;
   if (/hands-free/i.test(micIn) && /stereo/i.test(sysOut)) {
-    el.textContent = "Внимание: Bluetooth-микрофон (Hands-Free) отключает Stereo-наушники в Windows. Выберите обычный микрофон ПК или выход Hands-Free.";
+    el.textContent = tr("bt_warn");
+    el.dataset.btWarn = "1";
     el.style.display = "block";
-  } else if (el.textContent.startsWith("Внимание: Bluetooth")) {
+  } else if (el.dataset.btWarn === "1") {
+    delete el.dataset.btWarn;
     el.style.display = "none";
   }
 }
@@ -1077,7 +1085,7 @@ function updateLegendUi(name, chars) {
     st.textContent = `${name} · ${(chars / 1000).toFixed(1)}k chars`;
     if (clr) clr.style.display = "inline-flex";
   } else {
-    st.textContent = "Не загружен";
+    st.textContent = tr("legend_empty");
     if (clr) clr.style.display = "none";
   }
 }
@@ -1086,7 +1094,7 @@ function uploadLegendFile(input) {
   const file = input && input.files && input.files[0];
   if (!file) return;
   const st = document.getElementById("cfg-legend-status");
-  if (st) st.textContent = "Обработка...";
+  if (st) st.textContent = tr("legend_processing");
   const reader = new FileReader();
   reader.onload = async () => {
     const resStr = String(reader.result || "");
@@ -1101,7 +1109,7 @@ function uploadLegendFile(input) {
       }
       updateLegendUi(res.name, STATE.legendChars);
     } else {
-      if (st) st.textContent = "Ошибка: " + ((res && res.error) || "не удалось прочитать");
+      if (st) st.textContent = tr("legend_err") + ((res && res.error) || tr("legend_read_fail"));
     }
   };
   reader.readAsDataURL(file);
@@ -1422,7 +1430,13 @@ window.onVoiceGlassEvent = function(ev, payload) {
     }
   } else if (ev === "error") {
     const el = document.getElementById("err-banner");
-    el.textContent = payload.message || "Ошибка";
+    const rawErr = String(payload.message || "");
+    const localizedErr = rawErr
+      .replace(/^Аудиовход/, tr("err_audio_in"))
+      .replace(/^Аудиовыход/, tr("err_audio_out"))
+      .replace(/^Тест выхода/, tr("err_test_out"))
+      .replace(/^Добавьте Gemini API ключ в Настройках/, tr("err_need_key"));
+    el.textContent = localizedErr || tr("err_generic");
     el.style.display = "block";
   }
 };

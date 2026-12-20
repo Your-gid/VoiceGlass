@@ -28,7 +28,15 @@ window.VG_I18N = {
     ob_key_opt: "Gemini API Ключ (можно добавить позже)", ob_finish: "Готово — открыть VoiceGlass",
     tr_mic_tog: "Мой перевод", tr_sys_tog: "Перевод собеседника",
     hide_capture: "Скрывать от захвата экрана", shot_prompt_lbl: "Промт для скриншота (Ctrl+H)",
-    auto_hint_tog: "Автоподсказки"
+    auto_hint_tog: "Автоподсказки",
+    legend_lbl: "Контекст / Легенда (PDF, DOCX, TXT, JSON…)", legend_upload: "Загрузить файл",
+    legend_empty: "Не загружен", legend_clear: "Очистить", legend_processing: "Обработка...",
+    legend_err: "Ошибка: ", legend_read_fail: "не удалось прочитать файл",
+    rec_pill_tip: "Показать скрытую речь",
+    bt_warn: "Внимание: Bluetooth-микрофон (Hands-Free) отключает Stereo-наушники в Windows. Выберите обычный микрофон ПК или выход Hands-Free.",
+    err_generic: "Ошибка", err_audio_in: "Аудиовход", err_audio_out: "Аудиовыход", err_test_out: "Тест выхода",
+    err_need_key: "Добавьте Gemini API ключ в Настройках",
+    err_driver_fail: "Не удалось установить драйвер"
   },
   en: {
     start: "Start", stop: "Stop", off: "Off", settings: "Settings",
@@ -59,7 +67,15 @@ window.VG_I18N = {
     ob_key_opt: "Gemini API Key (optional, can add later)", ob_finish: "Finish & Open VoiceGlass",
     tr_mic_tog: "My translation", tr_sys_tog: "Speaker translation",
     hide_capture: "Hide from screen capture", shot_prompt_lbl: "Screenshot prompt (Ctrl+H)",
-    auto_hint_tog: "Auto-hints"
+    auto_hint_tog: "Auto-hints",
+    legend_lbl: "Context / Legend (PDF, DOCX, TXT, JSON…)", legend_upload: "Upload file",
+    legend_empty: "Not loaded", legend_clear: "Clear", legend_processing: "Processing...",
+    legend_err: "Error: ", legend_read_fail: "could not read file",
+    rec_pill_tip: "Show buffered transcript",
+    bt_warn: "Warning: Bluetooth Hands-Free mic disables Stereo headphones on Windows. Select a regular PC mic or Hands-Free output.",
+    err_generic: "Error", err_audio_in: "Audio input", err_audio_out: "Audio output", err_test_out: "Output test",
+    err_need_key: "Add a Gemini API key in Settings",
+    err_driver_fail: "Could not install driver"
   },
   es: {
     start: "Iniciar", stop: "Detener", off: "Apagar", settings: "Ajustes",
@@ -90,7 +106,15 @@ window.VG_I18N = {
     ob_key_opt: "Clave API de Gemini (opcional, puedes añadirla luego)", ob_finish: "Listo — abrir VoiceGlass",
     tr_mic_tog: "Mi traducción", tr_sys_tog: "Trad. interlocutor",
     hide_capture: "Ocultar de captura", shot_prompt_lbl: "Prompt de captura (Ctrl+H)",
-    auto_hint_tog: "Auto-ayuda"
+    auto_hint_tog: "Auto-ayuda",
+    legend_lbl: "Contexto / Leyenda (PDF, DOCX, TXT, JSON…)", legend_upload: "Subir archivo",
+    legend_empty: "No cargado", legend_clear: "Limpiar", legend_processing: "Procesando...",
+    legend_err: "Error: ", legend_read_fail: "no se pudo leer el archivo",
+    rec_pill_tip: "Mostrar texto en espera",
+    bt_warn: "Aviso: El micrófono Bluetooth Hands-Free desactiva los auriculares Stereo en Windows. Elige un micrófono de PC o salida Hands-Free.",
+    err_generic: "Error", err_audio_in: "Entrada de audio", err_audio_out: "Salida de audio", err_test_out: "Prueba de salida",
+    err_need_key: "Añade una clave API de Gemini en Ajustes",
+    err_driver_fail: "No se pudo instalar el controlador"
   },
   de: {
     start: "Starten", stop: "Stoppen", off: "Aus", settings: "Einstellungen",
@@ -121,7 +145,15 @@ window.VG_I18N = {
     ob_key_opt: "Gemini API-Schlüssel (optional, später möglich)", ob_finish: "Fertig — VoiceGlass öffnen",
     tr_mic_tog: "Meine Übersetzung", tr_sys_tog: "Partner-Übersetzung",
     hide_capture: "Vor Bildschirmaufnahme verbergen", shot_prompt_lbl: "Screenshot-Prompt (Ctrl+H)",
-    auto_hint_tog: "Auto-Tipps"
+    auto_hint_tog: "Auto-Tipps",
+    legend_lbl: "Kontext / Legende (PDF, DOCX, TXT, JSON…)", legend_upload: "Datei hochladen",
+    legend_empty: "Nicht geladen", legend_clear: "Löschen", legend_processing: "Verarbeitung...",
+    legend_err: "Fehler: ", legend_read_fail: "Datei konnte nicht gelesen werden",
+    rec_pill_tip: "Zwischengespeicherte Sprache anzeigen",
+    bt_warn: "Hinweis: Bluetooth Hands-Free-Mikrofon deaktiviert Stereo-Kopfhörer unter Windows. Wählen Sie ein PC-Mikrofon oder Hands-Free-Ausgang.",
+    err_generic: "Fehler", err_audio_in: "Audioeingang", err_audio_out: "Audioausgang", err_test_out: "Ausgangstest",
+    err_need_key: "Gemini API-Schlüssel in den Einstellungen hinzufügen",
+    err_driver_fail: "Treiber konnte nicht installiert werden"
   },
   fr: {
     start: "Démarrer", stop: "Arrêter", off: "Arrêt", settings: "Paramètres",
@@ -152,7 +184,15 @@ window.VG_I18N = {
     ob_key_opt: "Clé API Gemini (optionnel, modifiable plus tard)", ob_finish: "Terminer — ouvrir VoiceGlass",
     tr_mic_tog: "Ma traduction", tr_sys_tog: "Trad. interlocuteur",
     hide_capture: "Masquer de la capture", shot_prompt_lbl: "Prompt capture d'écran (Ctrl+H)",
-    auto_hint_tog: "Auto-aide"
+    auto_hint_tog: "Auto-aide",
+    legend_lbl: "Contexte / Légende (PDF, DOCX, TXT, JSON…)", legend_upload: "Importer un fichier",
+    legend_empty: "Non chargé", legend_clear: "Effacer", legend_processing: "Traitement...",
+    legend_err: "Erreur : ", legend_read_fail: "impossible de lire le fichier",
+    rec_pill_tip: "Afficher la transcription en attente",
+    bt_warn: "Attention : le micro Bluetooth Hands-Free désactive l'audio Stereo sous Windows. Choisissez un micro PC ou la sortie Hands-Free.",
+    err_generic: "Erreur", err_audio_in: "Entrée audio", err_audio_out: "Sortie audio", err_test_out: "Test de sortie",
+    err_need_key: "Ajoutez une clé API Gemini dans Paramètres",
+    err_driver_fail: "Impossible d'installer le pilote"
   },
   it: {
     start: "Avvia", stop: "Ferma", off: "Fine", settings: "Impostazioni",
@@ -183,7 +223,15 @@ window.VG_I18N = {
     ob_key_opt: "Chiave API Gemini (opzionale, anche dopo)", ob_finish: "Fine — apri VoiceGlass",
     tr_mic_tog: "Mia traduzione", tr_sys_tog: "Trad. interlocutore",
     hide_capture: "Nascondi dalla cattura", shot_prompt_lbl: "Prompt screenshot (Ctrl+H)",
-    auto_hint_tog: "Auto-sugger."
+    auto_hint_tog: "Auto-sugger.",
+    legend_lbl: "Contesto / Legenda (PDF, DOCX, TXT, JSON…)", legend_upload: "Carica file",
+    legend_empty: "Non caricato", legend_clear: "Cancella", legend_processing: "Elaborazione...",
+    legend_err: "Errore: ", legend_read_fail: "impossibile leggere il file",
+    rec_pill_tip: "Mostra trascrizione in attesa",
+    bt_warn: "Attenzione: il microfono Bluetooth Hands-Free disattiva le cuffie Stereo su Windows. Scegli un microfono PC o uscita Hands-Free.",
+    err_generic: "Errore", err_audio_in: "Ingresso audio", err_audio_out: "Uscita audio", err_test_out: "Test uscita",
+    err_need_key: "Aggiungi una chiave API Gemini nelle Impostazioni",
+    err_driver_fail: "Impossibile installare il driver"
   },
   pt: {
     start: "Iniciar", stop: "Parar", off: "Desligar", settings: "Configurações",
@@ -214,7 +262,15 @@ window.VG_I18N = {
     ob_key_opt: "Chave API Gemini (opcional, pode adicionar depois)", ob_finish: "Concluir — abrir VoiceGlass",
     tr_mic_tog: "Minha tradução", tr_sys_tog: "Trad. interlocutor",
     hide_capture: "Ocultar da captura", shot_prompt_lbl: "Prompt de captura (Ctrl+H)",
-    auto_hint_tog: "Auto-dicas"
+    auto_hint_tog: "Auto-dicas",
+    legend_lbl: "Contexto / Legenda (PDF, DOCX, TXT, JSON…)", legend_upload: "Carregar arquivo",
+    legend_empty: "Não carregado", legend_clear: "Limpar", legend_processing: "Processando...",
+    legend_err: "Erro: ", legend_read_fail: "não foi possível ler o arquivo",
+    rec_pill_tip: "Mostrar transcrição em espera",
+    bt_warn: "Atenção: o microfone Bluetooth Hands-Free desativa fones Stereo no Windows. Escolha um microfone do PC ou saída Hands-Free.",
+    err_generic: "Erro", err_audio_in: "Entrada de áudio", err_audio_out: "Saída de áudio", err_test_out: "Teste de saída",
+    err_need_key: "Adicione uma chave API Gemini em Configurações",
+    err_driver_fail: "Não foi possível instalar o driver"
   },
   zh: {
     start: "开始", stop: "停止", off: "关闭", settings: "设置",
@@ -245,7 +301,15 @@ window.VG_I18N = {
     ob_key_opt: "Gemini API 密钥（可选，稍后也可添加）", ob_finish: "完成 — 打开 VoiceGlass",
     tr_mic_tog: "我的译音", tr_sys_tog: "对方译音",
     hide_capture: "屏幕共享时隐藏", shot_prompt_lbl: "截图提示词 (Ctrl+H)",
-    auto_hint_tog: "自动提示"
+    auto_hint_tog: "自动提示",
+    legend_lbl: "背景 / 简历上下文 (PDF, DOCX, TXT, JSON…)", legend_upload: "上传文件",
+    legend_empty: "未加载", legend_clear: "清除", legend_processing: "处理中...",
+    legend_err: "错误：", legend_read_fail: "无法读取文件",
+    rec_pill_tip: "显示已缓存的语音转写",
+    bt_warn: "注意：Windows 上蓝牙免提麦克风会禁用立体声耳机。请选择普通电脑麦克风或免提输出。",
+    err_generic: "错误", err_audio_in: "音频输入", err_audio_out: "音频输出", err_test_out: "输出测试",
+    err_need_key: "请在设置中添加 Gemini API 密钥",
+    err_driver_fail: "无法安装驱动"
   },
   ja: {
     start: "開始", stop: "停止", off: "終了", settings: "設定",
@@ -276,7 +340,15 @@ window.VG_I18N = {
     ob_key_opt: "Gemini API キー（任意・後で設定可能）", ob_finish: "完了 — VoiceGlass を開く",
     tr_mic_tog: "自分の翻訳", tr_sys_tog: "相手の翻訳",
     hide_capture: "画面共有から隠す", shot_prompt_lbl: "スクリーンショット指示 (Ctrl+H)",
-    auto_hint_tog: "自動ヒント"
+    auto_hint_tog: "自動ヒント",
+    legend_lbl: "背景 / 経歴コンテキスト (PDF, DOCX, TXT, JSON…)", legend_upload: "ファイルをアップロード",
+    legend_empty: "未読み込み", legend_clear: "クリア", legend_processing: "処理中...",
+    legend_err: "エラー：", legend_read_fail: "ファイルを読み込めませんでした",
+    rec_pill_tip: "待機中の文字起こしを表示",
+    bt_warn: "注意：WindowsではBluetoothハンズフリーマイクによりステレオヘッドホンが無効になります。PCマイクまたはハンズフリー出力を選択してください。",
+    err_generic: "エラー", err_audio_in: "音声入力", err_audio_out: "音声出力", err_test_out: "出力テスト",
+    err_need_key: "設定でGemini APIキーを追加してください",
+    err_driver_fail: "ドライバーをインストールできませんでした"
   },
   ko: {
     start: "시작", stop: "중지", off: "종료", settings: "설정",
@@ -307,7 +379,15 @@ window.VG_I18N = {
     ob_key_opt: "Gemini API 키 (선택 사항, 나중에 추가 가능)", ob_finish: "완료 — VoiceGlass 열기",
     tr_mic_tog: "내 번역음", tr_sys_tog: "상대 번역음",
     hide_capture: "화면 공유에서 숨기기", shot_prompt_lbl: "스크린샷 프롬프트 (Ctrl+H)",
-    auto_hint_tog: "자동 힌트"
+    auto_hint_tog: "자동 힌트",
+    legend_lbl: "배경 / 이력 컨텍스트 (PDF, DOCX, TXT, JSON…)", legend_upload: "파일 업로드",
+    legend_empty: "로드되지 않음", legend_clear: "지우기", legend_processing: "처리 중...",
+    legend_err: "오류: ", legend_read_fail: "파일을 읽을 수 없습니다",
+    rec_pill_tip: "대기 중인 텍스트 표시",
+    bt_warn: "주의: Windows에서 Bluetooth 핸즈프리 마이크는 스테레오 헤드폰을 비활성화합니다. PC 마이크 또는 핸즈프리 출력을 선택하세요.",
+    err_generic: "오류", err_audio_in: "오디오 입력", err_audio_out: "오디오 출력", err_test_out: "출력 테스트",
+    err_need_key: "설정에서 Gemini API 키를 추가하세요",
+    err_driver_fail: "드라이버를 설치할 수 없습니다"
   },
   uk: {
     start: "Запустити", stop: "Зупинити", off: "Вимк", settings: "Налаштування",
@@ -338,7 +418,15 @@ window.VG_I18N = {
     ob_key_opt: "Gemini API Ключ (можна додати пізніше)", ob_finish: "Готово — відкрити VoiceGlass",
     tr_mic_tog: "Мій переклад", tr_sys_tog: "Переклад співрозмовника",
     hide_capture: "Приховувати від захоплення", shot_prompt_lbl: "Промт для скріншота (Ctrl+H)",
-    auto_hint_tog: "Автопідказки"
+    auto_hint_tog: "Автопідказки",
+    legend_lbl: "Контекст / Легенда (PDF, DOCX, TXT, JSON…)", legend_upload: "Завантажити файл",
+    legend_empty: "Не завантажено", legend_clear: "Очистити", legend_processing: "Обробка...",
+    legend_err: "Помилка: ", legend_read_fail: "не вдалося прочитати файл",
+    rec_pill_tip: "Показати приховану мову",
+    bt_warn: "Увага: Bluetooth-мікрофон (Hands-Free) вимикає Stereo-навушники у Windows. Оберіть звичайний мікрофон ПК або вихід Hands-Free.",
+    err_generic: "Помилка", err_audio_in: "Аудіовхід", err_audio_out: "Аудіовихід", err_test_out: "Тест виходу",
+    err_need_key: "Додайте Gemini API ключ у Налаштуваннях",
+    err_driver_fail: "Не вдалося встановити драйвер"
   },
   tr: {
     start: "Başlat", stop: "Durdur", off: "Kapat", settings: "Ayarlar",
@@ -369,7 +457,15 @@ window.VG_I18N = {
     ob_key_opt: "Gemini API Anahtarı (isteğe bağlı, sonra eklenebilir)", ob_finish: "Bitir — VoiceGlass'ı Aç",
     tr_mic_tog: "Benim çevirim", tr_sys_tog: "Karşı taraf çevirisi",
     hide_capture: "Ekran paylaşımından gizle", shot_prompt_lbl: "Ekran görüntüsü komutu (Ctrl+H)",
-    auto_hint_tog: "Oto-ipucu"
+    auto_hint_tog: "Oto-ipucu",
+    legend_lbl: "Bağlam / Özgeçmiş (PDF, DOCX, TXT, JSON…)", legend_upload: "Dosya yükle",
+    legend_empty: "Yüklenmedi", legend_clear: "Temizle", legend_processing: "İşleniyor...",
+    legend_err: "Hata: ", legend_read_fail: "dosya okunamadı",
+    rec_pill_tip: "Bekleyen metni göster",
+    bt_warn: "Uyarı: Windows'ta Bluetooth Hands-Free mikrofonu Stereo kulaklığı devre dışı bırakır. Bilgisayar mikrofonu veya Hands-Free çıkışı seçin.",
+    err_generic: "Hata", err_audio_in: "Ses girişi", err_audio_out: "Ses çıkışı", err_test_out: "Çıkış testi",
+    err_need_key: "Ayarlar'da Gemini API anahtarı ekleyin",
+    err_driver_fail: "Sürücü yüklenemedi"
   },
   pl: {
     start: "Start", stop: "Stop", off: "Wyłącz", settings: "Ustawienia",
@@ -400,7 +496,15 @@ window.VG_I18N = {
     ob_key_opt: "Klucz API Gemini (opcjonalnie, można dodać później)", ob_finish: "Gotowe — otwórz VoiceGlass",
     tr_mic_tog: "Moje tłumaczenie", tr_sys_tog: "Tłumaczenie rozmówcy",
     hide_capture: "Ukryj przed udostępnianiem", shot_prompt_lbl: "Prompt zrzutu ekranu (Ctrl+H)",
-    auto_hint_tog: "Auto-podpowiedzi"
+    auto_hint_tog: "Auto-podpowiedzi",
+    legend_lbl: "Kontekst / Legenda (PDF, DOCX, TXT, JSON…)", legend_upload: "Prześlij plik",
+    legend_empty: "Nie załadowano", legend_clear: "Wyczyść", legend_processing: "Przetwarzanie...",
+    legend_err: "Błąd: ", legend_read_fail: "nie udało się odczytać pliku",
+    rec_pill_tip: "Pokaż buforowany tekst",
+    bt_warn: "Uwaga: mikrofon Bluetooth Hands-Free wyłącza słuchawki Stereo w Windows. Wybierz mikrofon PC lub wyjście Hands-Free.",
+    err_generic: "Błąd", err_audio_in: "Wejście audio", err_audio_out: "Wyjście audio", err_test_out: "Test wyjścia",
+    err_need_key: "Dodaj klucz API Gemini w Ustawieniach",
+    err_driver_fail: "Nie udało się zainstalować sterownika"
   },
   ar: {
     start: "بدء", stop: "إيقاف", off: "إنهاء", settings: "الإعدادات",
@@ -431,7 +535,15 @@ window.VG_I18N = {
     ob_key_opt: "مفتاح Gemini API (اختياري، يمكن إضافته لاحقاً)", ob_finish: "إنهاء — فتح VoiceGlass",
     tr_mic_tog: "ترجمتي", tr_sys_tog: "ترجمة المتحدث",
     hide_capture: "إخفاء من التقاط الشاشة", shot_prompt_lbl: "أمر لقطة الشاشة (Ctrl+H)",
-    auto_hint_tog: "تلميحات تلقائية"
+    auto_hint_tog: "تلميحات تلقائية",
+    legend_lbl: "السياق / السيرة الذاتية (PDF, DOCX, TXT, JSON…)", legend_upload: "رفع ملف",
+    legend_empty: "غير محمّل", legend_clear: "مسح", legend_processing: "جارٍ المعالجة...",
+    legend_err: "خطأ: ", legend_read_fail: "تعذّرت قراءة الملف",
+    rec_pill_tip: "إظهار النص المخزّن",
+    bt_warn: "تنبيه: ميكروفون Bluetooth Hands-Free يعطّل سماعات Stereo على Windows. اختر ميكروفون الحاسوب أو خرج Hands-Free.",
+    err_generic: "خطأ", err_audio_in: "دخل الصوت", err_audio_out: "خرج الصوت", err_test_out: "اختبار الخرج",
+    err_need_key: "أضف مفتاح Gemini API في الإعدادات",
+    err_driver_fail: "تعذّر تثبيت برنامج التشغيل"
   },
   hi: {
     start: "शुरू करें", stop: "रोकें", off: "बंद करें", settings: "सेटिंग्स",
@@ -462,6 +574,14 @@ window.VG_I18N = {
     ob_key_opt: "Gemini API कुंजी (वैकल्पिक, बाद में जोड़ सकते हैं)", ob_finish: "पूर्ण — VoiceGlass खोलें",
     tr_mic_tog: "मेरा अनुवाद", tr_sys_tog: "दूसरा अनुवाद",
     hide_capture: "स्क्रीन शेयर से छिपाएँ", shot_prompt_lbl: "स्क्रीनशॉट प्रॉम्प्ट (Ctrl+H)",
-    auto_hint_tog: "ऑटो-संकेत"
+    auto_hint_tog: "ऑटो-संकेत",
+    legend_lbl: "संदर्भ / परिचय (PDF, DOCX, TXT, JSON…)", legend_upload: "फ़ाइल अपलोड करें",
+    legend_empty: "लोड नहीं है", legend_clear: "साफ़ करें", legend_processing: "प्रोसेस हो रहा है...",
+    legend_err: "त्रुटि: ", legend_read_fail: "फ़ाइल पढ़ी नहीं जा सकी",
+    rec_pill_tip: "सहेजा गया टेक्स्ट दिखाएँ",
+    bt_warn: "चेतावनी: Windows पर Bluetooth Hands-Free माइक Stereo हेडफ़ोन बंद कर देता है। PC माइक या Hands-Free आउटपुट चुनें।",
+    err_generic: "त्रुटि", err_audio_in: "ऑडियो इनपुट", err_audio_out: "ऑडियो आउटपुट", err_test_out: "आउटपुट टेस्ट",
+    err_need_key: "सेटिंग्स में Gemini API कुंजी जोड़ें",
+    err_driver_fail: "ड्राइवर इंस्टॉल नहीं हो सका"
   }
 };
