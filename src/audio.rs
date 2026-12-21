@@ -13,7 +13,7 @@ pub fn now_ms() -> u64 {
 
 pub const TARGET_IN_RATE: u32 = 16000;
 pub const TARGET_OUT_RATE: u32 = 24000;
-pub const IN_CHUNK_BYTES: usize = 640; // 20ms of 16kHz 16-bit mono PCM for instant response
+pub const IN_CHUNK_BYTES: usize = 640; // 20ms of 16kHz 16-bit mono PCM for lowest latency
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AudioDeviceInfo {
@@ -170,6 +170,7 @@ fn find_output_device(name: Option<&str>) -> Option<Device> {
 
 /// Phase-continuous linear resampler so audio chunks never click or slow down.
 struct ContinuousResampler {
+    base_step: f64,
     step: f64,
     pos: f64,
     prev: f32,
@@ -177,8 +178,10 @@ struct ContinuousResampler {
 
 impl ContinuousResampler {
     fn new(src_rate: u32, dst_rate: u32) -> Self {
+        let base_step = src_rate as f64 / dst_rate as f64;
         Self {
-            step: src_rate as f64 / dst_rate as f64,
+            base_step,
+            step: base_step,
             pos: 0.0,
             prev: 0.0,
         }
@@ -283,17 +286,19 @@ pub fn start_capture(
                 } else {
                     resampler.process(effective_mono, &mut resampled);
                 }
+                let mut frame_bytes = Vec::with_capacity(resampled.len() * 2);
                 for &s in &resampled {
                     let v = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
-                    pcm_bytes.extend_from_slice(&v.to_le_bytes());
+                    frame_bytes.extend_from_slice(&v.to_le_bytes());
                 }
+                if let Some((pb_ref, tr_flag)) = &passthrough {
+                    if !tr_flag.load(Ordering::Relaxed) && !frame_bytes.is_empty() {
+                        pb_ref.push_16k_pcm(&frame_bytes);
+                    }
+                }
+                pcm_bytes.extend_from_slice(&frame_bytes);
                 while pcm_bytes.len() >= IN_CHUNK_BYTES {
                     let chunk: Vec<u8> = pcm_bytes.drain(..IN_CHUNK_BYTES).collect();
-                    if let Some((pb_ref, tr_flag)) = &passthrough {
-                        if !tr_flag.load(Ordering::Relaxed) {
-                            pb_ref.push_16k_pcm(&chunk);
-                        }
-                    }
                     let _ = tx.try_send(chunk);
                 }
             };
@@ -354,6 +359,7 @@ pub struct PlaybackHandle {
     queue: Arc<Mutex<VecDeque<f32>>>,
     resampler: Arc<Mutex<ContinuousResampler>>,
     resampler_16k: Arc<Mutex<ContinuousResampler>>,
+    max_queue_len: usize,
 }
 
 impl PlaybackHandle {
@@ -361,6 +367,12 @@ impl PlaybackHandle {
         if let Ok(mut q) = self.queue.lock() {
             q.clear();
         }
+    }
+
+    pub fn queue_ms(&self) -> usize {
+        let len = self.queue.lock().map(|q| q.len()).unwrap_or(0);
+        // max_queue_len corresponds to 1200ms
+        (len * 1200) / self.max_queue_len.max(1)
     }
 
     fn push_resampled(&self, bytes: &[u8], rs_arc: &Arc<Mutex<ContinuousResampler>>) {
@@ -374,16 +386,29 @@ impl PlaybackHandle {
             rs.process(&mono, &mut resampled);
         }
         if let Ok(mut q) = self.queue.lock() {
-            // Cap buffer at ~1.0s to prevent runaway lag
-            while q.len() > 48000 {
-                q.pop_front();
+            // Cap buffer at ~350ms (rate-independent) so translated audio stays on the live edge
+            let max_len = self.max_queue_len;
+            if q.len() > max_len {
+                let drop_n = q.len() - max_len;
+                q.drain(..drop_n);
             }
             q.extend(resampled);
         }
     }
 
     /// Push 24kHz 16-bit mono PCM bytes from Gemini Live into the playback ring buffer.
+    /// Drops dead-zero frames and uses smooth resampler 1.12x speed catch-up when queue > 240ms.
     pub fn push_24k_pcm(&self, bytes: &[u8]) {
+        let has_audio = bytes.chunks_exact(2).step_by(4).any(|c| i16::from_le_bytes([c[0], c[1]]).abs() > 25);
+        if !has_audio {
+            return;
+        }
+        let cur_q = self.queue.lock().map(|q| q.len()).unwrap_or(0);
+        if let Ok(mut rs) = self.resampler.lock() {
+            // Smoothly speed up by 1.12x (no sample-dropping clicks!) when backlog > 240ms
+            let mult = if cur_q > (self.max_queue_len / 5) { 1.12 } else { 1.0 };
+            rs.step = rs.base_step * mult;
+        }
         self.push_resampled(bytes, &self.resampler);
     }
 
@@ -394,12 +419,12 @@ impl PlaybackHandle {
 }
 
 pub fn start_playback(device_name: Option<&str>) -> Result<PlaybackHandle, String> {
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(Arc<Mutex<VecDeque<f32>>>, Arc<Mutex<ContinuousResampler>>, Arc<Mutex<ContinuousResampler>>), String>>();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(Arc<Mutex<VecDeque<f32>>>, Arc<Mutex<ContinuousResampler>>, Arc<Mutex<ContinuousResampler>>, usize), String>>();
     let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
     let dev_owned = device_name.map(|s| s.to_string());
 
     std::thread::spawn(move || {
-        let res = (|| -> Result<(Stream, Arc<Mutex<VecDeque<f32>>>, Arc<Mutex<ContinuousResampler>>, Arc<Mutex<ContinuousResampler>>), String> {
+        let res = (|| -> Result<(Stream, Arc<Mutex<VecDeque<f32>>>, Arc<Mutex<ContinuousResampler>>, Arc<Mutex<ContinuousResampler>>, usize), String> {
             let device = find_output_device(dev_owned.as_deref()).ok_or_else(|| "Output device not found".to_string())?;
             let supported = device.default_output_config().map_err(|e| e.to_string())?;
             let dst_rate = supported.sample_rate().0;
@@ -491,13 +516,14 @@ pub fn start_playback(device_name: Option<&str>) -> Result<PlaybackHandle, Strin
             }
             .map_err(|e| e.to_string())?;
 
+            let max_queue_len = ((dst_rate as usize * 1200) / 1000).max(12000);
             stream.play().map_err(|e| e.to_string())?;
-            Ok((stream, queue, resampler, resampler_16k))
+            Ok((stream, queue, resampler, resampler_16k, max_queue_len))
         })();
 
         match res {
-            Ok((stream, queue, resampler, resampler_16k)) => {
-                let _ = ready_tx.send(Ok((queue, resampler, resampler_16k)));
+            Ok((stream, queue, resampler, resampler_16k, max_queue_len)) => {
+                let _ = ready_tx.send(Ok((queue, resampler, resampler_16k, max_queue_len)));
                 let _ = stop_rx.recv();
                 drop(stream);
             }
@@ -507,12 +533,13 @@ pub fn start_playback(device_name: Option<&str>) -> Result<PlaybackHandle, Strin
         }
     });
 
-    let (queue, resampler, resampler_16k) = ready_rx.recv().map_err(|e| e.to_string())??;
+    let (queue, resampler, resampler_16k, max_queue_len) = ready_rx.recv().map_err(|e| e.to_string())??;
     Ok(PlaybackHandle {
         _stop_tx: stop_tx,
         queue,
         resampler,
         resampler_16k,
+        max_queue_len,
     })
 }
 

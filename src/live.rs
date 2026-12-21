@@ -409,8 +409,8 @@ fn build_setup_msg(engine_model: &str, _ch_name: &str, ch: &ChannelConfig) -> Va
             "disabled": false,
             "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
             "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
-            "prefixPaddingMs": 30,
-            "silenceDurationMs": 120
+            "prefixPaddingMs": 20,
+            "silenceDurationMs": 80
         }
     });
 
@@ -429,7 +429,7 @@ fn build_setup_msg(engine_model: &str, _ch_name: &str, ch: &ChannelConfig) -> Va
                 "systemInstruction": {
                     "parts": [{
                         "text": format!(
-                            "You are a strict verbatim simultaneous translator from {} to {}. Translate ONLY what is clearly spoken (even single words), preserving exact meaning and context. Never invent words, never answer questions, never continue a conversation, and stay silent on noise or silence.",
+                            "Strict simultaneous interpreter from {} to {}. Translate immediately as speech arrives, preserving exact meaning. Stay silent on noise.",
                             ch.src_lang, ch.dst_lang
                         )
                     }]
@@ -522,7 +522,8 @@ async fn run_channel(
             return;
         }
     };
-    let (audio_tx, mut audio_rx) = mpsc::channel::<Vec<u8>>(12);
+    let (audio_tx, audio_rx) = mpsc::channel::<Vec<u8>>(12);
+    let audio_rx_shared = Arc::new(tokio::sync::Mutex::new(audio_rx));
     let _cap = match start_capture(
         in_dev.as_deref(),
         is_loopback,
@@ -627,14 +628,61 @@ async fn run_channel(
         );
 
         let mut go_away = false;
-        let mut sent_chunks: u64 = 0;
-        let mut recv_audio_bytes: usize = 0;
-        let mut prev_tr_voice = translate_voice.load(Ordering::Relaxed);
+        let recv_audio_bytes_arc = Arc::new(AtomicU64::new(0));
+        let last_voice_ms = Arc::new(AtomicU64::new(0));
         let mut last_hint_turn_id: u64 = 0;
         let mut hint_deadline: Option<tokio::time::Instant> = None;
+        let mut first_audio_logged = false;
+
+        // Dedicated independent WS writer task so sending audio never blocks receiving translated audio
+        let (ws_stop_tx, mut ws_stop_rx) = tokio::sync::watch::channel(false);
+        let rx_w = audio_rx_shared.clone();
+        let pb_w = pb.clone();
+        let tr_w = translate_voice.clone();
+        let lvm_w = last_voice_ms.clone();
+        let rab_w = recv_audio_bytes_arc.clone();
+        let mut stop_w = stop_rx.clone();
+        let writer_handle = tokio::spawn(async move {
+            let mut rx = rx_w.lock().await;
+            let mut sent_chunks: u64 = 0;
+            let mut prev_tr_voice = tr_w.load(Ordering::Relaxed);
+            loop {
+                tokio::select! {
+                    _ = stop_w.changed() => break,
+                    _ = ws_stop_rx.changed() => break,
+                    Some(pcm) = rx.recv() => {
+                        sent_chunks += 1;
+                        if sent_chunks == 1 || sent_chunks % 50 == 0 {
+                            let rab = rab_w.load(Ordering::Relaxed);
+                            log_live(&format!("[{ch_name}] sent_chunks={sent_chunks} recv_audio_bytes={rab}"));
+                        }
+                        let cur_tr_voice = tr_w.load(Ordering::Relaxed);
+                        if cur_tr_voice != prev_tr_voice {
+                            pb_w.clear();
+                            prev_tr_voice = cur_tr_voice;
+                        }
+                        // Mark timestamp when non-silence speech frame is sent
+                        let has_energy = pcm.chunks_exact(2).step_by(4).any(|c| i16::from_le_bytes([c[0], c[1]]).abs() > 180);
+                        if has_energy {
+                            lvm_w.store(now_ms(), Ordering::Relaxed);
+                        }
+                        let b64 = B64.encode(&pcm);
+                        let msg = format!(
+                            r#"{{"realtimeInput":{{"audio":{{"mimeType":"audio/pcm;rate=16000","data":"{b64}"}}}}}}"#
+                        );
+                        if write.send(Message::Text(msg.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+
         loop {
             tokio::select! {
                 _ = stop_rx.changed() => {
+                    let _ = ws_stop_tx.send(true);
+                    let _ = writer_handle.await;
                     return;
                 }
                 _ = async {
@@ -653,25 +701,6 @@ async fn run_channel(
                                 dispatch_auto_hint(turn_id, full_turn, &transcript_log, &auto_hint_tx, &auto_hint_busy);
                             }
                         }
-                    }
-                }
-                Some(pcm) = audio_rx.recv() => {
-                    sent_chunks += 1;
-                    if sent_chunks == 1 || sent_chunks % 50 == 0 {
-                        log_live(&format!("[{ch_name}] sent_chunks={sent_chunks} recv_audio_bytes={recv_audio_bytes}"));
-                    }
-                    // Passthrough audio (!translate_voice) is routed directly in start_capture for <1ms latency.
-                    let cur_tr_voice = translate_voice.load(Ordering::Relaxed);
-                    if cur_tr_voice != prev_tr_voice {
-                        pb.clear();
-                        prev_tr_voice = cur_tr_voice;
-                    }
-                    let b64 = B64.encode(&pcm);
-                    let msg = format!(
-                        r#"{{"realtimeInput":{{"audio":{{"mimeType":"audio/pcm;rate=16000","data":"{b64}"}}}}}}"#
-                    );
-                    if write.send(Message::Text(msg.into())).await.is_err() {
-                        break;
                     }
                 }
                 incoming = read.next() => {
@@ -706,6 +735,7 @@ async fn run_channel(
                         if let Some(sc) = v.get("serverContent") {
                             let tr_on = translate_voice.load(Ordering::Relaxed);
                             if let Some(t) = sc.pointer("/inputTranscription/text").and_then(|x| x.as_str()) {
+                                log_live(&format!("[TRACE {ch_name}] t={} in_tr={t:?}", now_ms() % 100_000));
                                 if !tr_on {
                                     let (turn_id, full_turn) = push_log(&transcript_log, ch_name, "OUT", t);
                                     emit("transcript", json!({ "channel": ch_name, "kind": "in", "text": t, "turn_id": turn_id }));
@@ -731,6 +761,7 @@ async fn run_channel(
                                 }
                             }
                             if let Some(t) = sc.pointer("/outputTranscription/text").and_then(|x| x.as_str()) {
+                                log_live(&format!("[TRACE {ch_name}] t={} out_tr={t:?}", now_ms() % 100_000));
                                 if tr_on {
                                     let (turn_id, full_turn) = push_log(&transcript_log, ch_name, "OUT", t);
                                     emit("transcript", json!({ "channel": ch_name, "kind": "out", "text": t, "turn_id": turn_id }));
@@ -768,7 +799,12 @@ async fn run_channel(
                                 for p in parts {
                                     if let Some(b64) = p.pointer("/inlineData/data").and_then(|x| x.as_str()) {
                                         if let Ok(pcm) = B64.decode(b64) {
-                                            recv_audio_bytes += pcm.len();
+                                            recv_audio_bytes_arc.fetch_add(pcm.len() as u64, Ordering::Relaxed);
+                                            let has_voice = pcm.chunks_exact(2).step_by(4).any(|c| i16::from_le_bytes([c[0], c[1]]).abs() > 25);
+                                            if has_voice && !first_audio_logged {
+                                                first_audio_logged = true;
+                                                log_live(&format!("[TRACE {ch_name}] t={} first_voice_audio len={} q_ms={}", now_ms() % 100_000, pcm.len(), pb.queue_ms()));
+                                            }
                                             if translate_voice.load(Ordering::Relaxed) {
                                                 if ch_name == "mic" {
                                                     // Suppress remote speaker echo for 1.3s while our translation plays
@@ -780,11 +816,17 @@ async fn run_channel(
                                     }
                                 }
                             }
+                            if sc.get("turnComplete").and_then(|x| x.as_bool()).unwrap_or(false) {
+                                first_audio_logged = false;
+                            }
                         }
                     }
                 }
             }
         }
+
+        let _ = ws_stop_tx.send(true);
+        let _ = writer_handle.await;
 
         key_idx += 1;
         update_ws(
