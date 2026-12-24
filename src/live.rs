@@ -27,6 +27,7 @@ pub enum CopilotMsg {
 #[derive(Clone)]
 pub struct AutoHintReq {
     pub turn_id: u64,
+    pub source: String,
     pub full_turn: String,
     pub context: String,
 }
@@ -44,7 +45,10 @@ pub struct EngineController {
     transcript_log: Arc<Mutex<Vec<String>>>,
     call_messages: Arc<Mutex<Vec<CallMessage>>>,
     call_title: Arc<Mutex<String>>,
+    continuing_call_id: Arc<Mutex<Option<String>>>,
+    pending_seed: Arc<Mutex<Option<CallRecord>>>,
     spoken_lang: Arc<Mutex<String>>,
+    auto_hint_lang: Arc<Mutex<String>>,
     legend_context: Arc<Mutex<String>>,
     copilot_tx: Arc<Mutex<Option<mpsc::UnboundedSender<CopilotMsg>>>>,
     auto_hint_tx: Arc<Mutex<Option<mpsc::UnboundedSender<AutoHintReq>>>>,
@@ -73,7 +77,10 @@ impl EngineController {
             transcript_log: Arc::new(Mutex::new(Vec::new())),
             call_messages: Arc::new(Mutex::new(Vec::new())),
             call_title: Arc::new(Mutex::new(String::new())),
+            continuing_call_id: Arc::new(Mutex::new(None)),
+            pending_seed: Arc::new(Mutex::new(None)),
             spoken_lang: Arc::new(Mutex::new("ru".into())),
+            auto_hint_lang: Arc::new(Mutex::new("en".into())),
             legend_context: Arc::new(Mutex::new(String::new())),
             copilot_tx: Arc::new(Mutex::new(None)),
             auto_hint_tx: Arc::new(Mutex::new(None)),
@@ -81,6 +88,15 @@ impl EngineController {
             stop_tx: Arc::new(Mutex::new(None)),
             emit,
         }
+    }
+
+    pub fn clear_mirror_snapshot(&self) -> (bool, bool, Vec<CallMessage>) {
+        use std::sync::atomic::Ordering;
+        (
+            self.mic_translate_voice.load(Ordering::Relaxed),
+            self.sys_translate_voice.load(Ordering::Relaxed),
+            self.call_messages.lock().unwrap().clone(),
+        )
     }
 
     pub fn is_running(&self) -> bool {
@@ -109,6 +125,14 @@ impl EngineController {
 
     pub fn set_legend_context(&self, text: String) {
         *self.legend_context.lock().unwrap() = text;
+    }
+
+    pub fn set_seed_call(&self, rec: Option<CallRecord>) {
+        *self.pending_seed.lock().unwrap() = rec;
+    }
+
+    pub fn set_auto_hint_lang(&self, lang: String) {
+        *self.auto_hint_lang.lock().unwrap() = lang;
     }
 
     pub fn status_json(&self) -> Value {
@@ -193,7 +217,7 @@ impl EngineController {
             .filter(|k| !k.is_empty())
             .collect();
         if keys.is_empty() {
-            return Err("Добавьте хотя бы один Gemini API ключ в Настройках.".into());
+            return Err("Add at least one Gemini API key in Settings.".into());
         }
 
         self.running.store(true, Ordering::Relaxed);
@@ -205,6 +229,21 @@ impl EngineController {
         self.auto_hint_busy.store(false, Ordering::Relaxed);
         self.transcript_log.lock().unwrap().clear();
         self.call_messages.lock().unwrap().clear();
+        *self.continuing_call_id.lock().unwrap() = None;
+        if let Some(seed) = self.pending_seed.lock().unwrap().take() {
+            *self.continuing_call_id.lock().unwrap() = Some(seed.id.clone());
+            {
+                let mut cm = self.call_messages.lock().unwrap();
+                *cm = seed.messages.clone();
+            }
+            {
+                let mut tl = self.transcript_log.lock().unwrap();
+                for m in &seed.messages {
+                    let who = if m.sender == "mic" { "[User]: " } else { "[OtherSpeaker]: " };
+                    tl.push(format!("{who}{}", m.text.trim()));
+                }
+            }
+        }
         *self.call_title.lock().unwrap() = format!(
             "{} ↔ {}",
             cfg.mic.src_lang.to_uppercase(),
@@ -245,6 +284,7 @@ impl EngineController {
         let ah_tx_auto = self.auto_hint_tx.clone();
         let ah_busy_flag = self.auto_hint_busy.clone();
         let legend_ctx_arc = self.legend_context.clone();
+        let ah_lang_arc = self.auto_hint_lang.clone();
 
         std::thread::spawn(move || {
             let rt = tokio::runtime::Builder::new_multi_thread()
@@ -327,14 +367,13 @@ impl EngineController {
 
                     // Dedicated 4th WebSocket for non-blocking inline auto-hints under speaker messages
                     let keys_ah = keys.clone();
-                    let sp_lang_ah = cfg.ui_lang.clone();
                     let legend_ah = legend_ctx_arc;
                     let running_ah = running.clone();
                     let emit_ah = emit.clone();
                     let ah_busy_w = ah_busy_flag.clone();
                     let stop_rx_ah = stop_rx.clone();
                     handles.push(tokio::spawn(async move {
-                        run_auto_hint(keys_ah, sp_lang_ah, legend_ah, ah_rx, ah_busy_w, running_ah, emit_ah, stop_rx_ah).await;
+                        run_auto_hint(keys_ah, ah_lang_arc, legend_ah, ah_rx, ah_busy_w, running_ah, emit_ah, stop_rx_ah).await;
                     }));
                 }
 
@@ -365,15 +404,22 @@ impl EngineController {
                     .unwrap_or(0);
                 let title = self.call_title.lock().unwrap().clone();
                 let preview = msgs.first().map(|m| m.text.chars().take(48).collect::<String>()).unwrap_or_default();
-                hist.insert(
-                    0,
-                    CallRecord {
-                        id: format!("call_{ts}"),
-                        started_at: format!("{ts}"),
-                        title: if preview.is_empty() { title } else { format!("{title} · {preview}") },
-                        messages: msgs,
-                    },
-                );
+                let cont_id = self.continuing_call_id.lock().unwrap().take();
+                if let Some(pos) = cont_id.as_deref().and_then(|cid| hist.iter().position(|h| h.id == cid)) {
+                    let mut rec = hist.remove(pos);
+                    rec.messages = msgs;
+                    hist.insert(0, rec);
+                } else {
+                    hist.insert(
+                        0,
+                        CallRecord {
+                            id: format!("call_{ts}"),
+                            started_at: format!("{ts}"),
+                            title: if preview.is_empty() { title } else { format!("{title} · {preview}") },
+                            messages: msgs,
+                        },
+                    );
+                }
                 if hist.len() > 40 {
                     hist.truncate(40);
                 }
@@ -518,7 +564,7 @@ async fn run_channel(
         }
         Err(e) => {
             log_live(&format!("[{ch_name}] playback ERR: {e}"));
-            emit("error", json!({ "message": format!("Аудиовыход ({ch_name}): {e}") }));
+            emit("error", json!({ "message": format!("Audio output ({ch_name}): {e}") }));
             return;
         }
     };
@@ -539,7 +585,7 @@ async fn run_channel(
         }
         Err(e) => {
             log_live(&format!("[{ch_name}] capture ERR: {e}"));
-            emit("error", json!({ "message": format!("Аудиовход ({ch_name}): {e}") }));
+            emit("error", json!({ "message": format!("Audio input ({ch_name}): {e}") }));
             return;
         }
     };
@@ -631,6 +677,7 @@ async fn run_channel(
         let recv_audio_bytes_arc = Arc::new(AtomicU64::new(0));
         let last_voice_ms = Arc::new(AtomicU64::new(0));
         let mut last_hint_turn_id: u64 = 0;
+        let mut last_mic_hint_len: usize = 0;
         let mut hint_deadline: Option<tokio::time::Instant> = None;
         let mut first_audio_logged = false;
 
@@ -692,13 +739,42 @@ async fn run_channel(
                     }
                 } => {
                     hint_deadline = None;
-                    if ch_name == "sys" && copilot_auto.load(Ordering::Relaxed) {
-                        if let Some((turn_id, full_turn)) = current_sys_turn(&transcript_log) {
-                            let ft = full_turn.trim();
-                            let ready = (ft.contains('?') && ft.len() >= 28) || ((ft.ends_with('.') || ft.ends_with('!')) && ft.len() >= 45) || ft.len() >= 70;
-                            if turn_id != last_hint_turn_id && ready {
-                                last_hint_turn_id = turn_id;
-                                dispatch_auto_hint(turn_id, full_turn, &transcript_log, &auto_hint_tx, &auto_hint_busy);
+                    if copilot_auto.load(Ordering::Relaxed) {
+                        if ch_name == "sys" {
+                            if let Some((turn_id, full_turn)) = current_sys_turn(&transcript_log) {
+                                let ft = full_turn.trim();
+                                let ready = (ft.contains('?') && ft.len() >= 28) || ((ft.ends_with('.') || ft.ends_with('!')) && ft.len() >= 45) || ft.len() >= 70;
+                                if turn_id != last_hint_turn_id && ready {
+                                    last_hint_turn_id = turn_id;
+                                    dispatch_auto_hint("sys", turn_id, full_turn, &transcript_log, &auto_hint_tx, &auto_hint_busy);
+                                }
+                            }
+                        } else if ch_name == "mic" {
+                            if let Some((turn_id, full_turn)) = current_mic_turn(&transcript_log) {
+                                let ft = full_turn.trim();
+                                let cur_len = ft.chars().count();
+                                if turn_id != last_hint_turn_id {
+                                    last_mic_hint_len = 0;
+                                }
+                                let delta = cur_len.saturating_sub(last_mic_hint_len);
+                                let min_delta = if last_mic_hint_len == 0 { 20 } else { 65 };
+                                if delta >= min_delta {
+                                    let tail: String = ft.chars().skip(last_mic_hint_len).collect();
+                                    last_hint_turn_id = turn_id;
+                                    last_mic_hint_len = cur_len;
+                                    let total_chars = ft.chars().count();
+                                    let recent_ft: String = if total_chars > 260 {
+                                        ft.chars().skip(total_chars - 260).collect()
+                                    } else {
+                                        ft.to_string()
+                                    };
+                                    let combined_turn = if !tail.trim().is_empty() && last_mic_hint_len > delta {
+                                        format!("{recent_ft}\n[Latest just spoken]: {}", tail.trim())
+                                    } else {
+                                        recent_ft
+                                    };
+                                    dispatch_auto_hint("mic", turn_id, combined_turn, &transcript_log, &auto_hint_tx, &auto_hint_busy);
+                                }
                             }
                         }
                     }
@@ -739,11 +815,19 @@ async fn run_channel(
                                 if !tr_on {
                                     let (turn_id, full_turn) = push_log(&transcript_log, ch_name, "OUT", t);
                                     emit("transcript", json!({ "channel": ch_name, "kind": "in", "text": t, "turn_id": turn_id }));
-                                    if ch_name == "sys" && copilot_auto.load(Ordering::Relaxed) {
+                                    if copilot_auto.load(Ordering::Relaxed) {
                                         let ft = full_turn.trim();
-                                        let ready = (ft.contains('?') && ft.len() >= 28) || ((ft.ends_with('.') || ft.ends_with('!')) && ft.len() >= 45) || ft.len() >= 70;
-                                        if turn_id != last_hint_turn_id && ready {
-                                            hint_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(900));
+                                        if ch_name == "sys" {
+                                            let ready = (ft.contains('?') && ft.len() >= 28) || ((ft.ends_with('.') || ft.ends_with('!')) && ft.len() >= 45) || ft.len() >= 70;
+                                            if turn_id != last_hint_turn_id && ready {
+                                                hint_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(1600));
+                                            }
+                                        } else {
+                                            let base_len = if turn_id != last_hint_turn_id { 0 } else { last_mic_hint_len };
+                                            let (min_d, wait_ms) = if base_len == 0 { (20, 150) } else { (65, 650) };
+                                            if ft.chars().count().saturating_sub(base_len) >= min_d && hint_deadline.is_none() {
+                                                hint_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(wait_ms));
+                                            }
                                         }
                                     }
                                     let mut cm = call_messages.lock().unwrap();
@@ -765,11 +849,19 @@ async fn run_channel(
                                 if tr_on {
                                     let (turn_id, full_turn) = push_log(&transcript_log, ch_name, "OUT", t);
                                     emit("transcript", json!({ "channel": ch_name, "kind": "out", "text": t, "turn_id": turn_id }));
-                                    if ch_name == "sys" && copilot_auto.load(Ordering::Relaxed) {
+                                    if copilot_auto.load(Ordering::Relaxed) {
                                         let ft = full_turn.trim();
-                                        let ready = (ft.contains('?') && ft.len() >= 28) || ((ft.ends_with('.') || ft.ends_with('!')) && ft.len() >= 45) || ft.len() >= 70;
-                                        if turn_id != last_hint_turn_id && ready {
-                                            hint_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(900));
+                                        if ch_name == "sys" {
+                                            let ready = (ft.contains('?') && ft.len() >= 28) || ((ft.ends_with('.') || ft.ends_with('!')) && ft.len() >= 45) || ft.len() >= 70;
+                                            if turn_id != last_hint_turn_id && ready {
+                                                hint_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(1600));
+                                            }
+                                        } else {
+                                            let base_len = if turn_id != last_hint_turn_id { 0 } else { last_mic_hint_len };
+                                            let (min_d, wait_ms) = if base_len == 0 { (20, 150) } else { (65, 650) };
+                                            if ft.chars().count().saturating_sub(base_len) >= min_d && hint_deadline.is_none() {
+                                                hint_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(wait_ms));
+                                            }
                                         }
                                     }
                                     let mut cm = call_messages.lock().unwrap();
@@ -786,12 +878,22 @@ async fn run_channel(
                                     emit("transcript", json!({ "channel": ch_name, "kind": "out", "text": t }));
                                 }
                             }
-                            if ch_name == "sys" && sc.get("turnComplete").and_then(|x| x.as_bool()).unwrap_or(false) && copilot_auto.load(Ordering::Relaxed) {
-                                if let Some((turn_id, full_turn)) = current_sys_turn(&transcript_log) {
-                                    let ft = full_turn.trim();
-                                    let ready = (ft.contains('?') && ft.len() >= 28) || ((ft.ends_with('.') || ft.ends_with('!')) && ft.len() >= 45) || ft.len() >= 70;
-                                    if turn_id != last_hint_turn_id && ready {
-                                        hint_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(350));
+                            if sc.get("turnComplete").and_then(|x| x.as_bool()).unwrap_or(false) && copilot_auto.load(Ordering::Relaxed) {
+                                if ch_name == "sys" {
+                                    if let Some((turn_id, full_turn)) = current_sys_turn(&transcript_log) {
+                                        let ft = full_turn.trim();
+                                        let ready = (ft.contains('?') && ft.len() >= 28) || ((ft.ends_with('.') || ft.ends_with('!')) && ft.len() >= 45) || ft.len() >= 70;
+                                        if turn_id != last_hint_turn_id && ready {
+                                            hint_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(350));
+                                        }
+                                    }
+                                } else if ch_name == "mic" {
+                                    if let Some((turn_id, full_turn)) = current_mic_turn(&transcript_log) {
+                                        let base_len = if turn_id != last_hint_turn_id { 0 } else { last_mic_hint_len };
+                                        let (min_d, wait_ms) = if base_len == 0 { (20, 80) } else { (65, 200) };
+                                        if full_turn.trim().chars().count().saturating_sub(base_len) >= min_d {
+                                            hint_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(wait_ms));
+                                        }
                                     }
                                 }
                             }
@@ -843,10 +945,23 @@ async fn run_channel(
 }
 
 static SYS_TURN_ID: AtomicU64 = AtomicU64::new(0);
+static MIC_TURN_ID: AtomicU64 = AtomicU64::new(0);
 static PENDING_AUTO_HINT: OnceLock<Mutex<Option<AutoHintReq>>> = OnceLock::new();
+static LAST_MIC_HINTS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+static MIC_HINT_EPOCH: AtomicU64 = AtomicU64::new(0);
+static MIC_CANCEL_NOTIFY: OnceLock<tokio::sync::Notify> = OnceLock::new();
 
 fn pending_hint() -> &'static Mutex<Option<AutoHintReq>> {
     PENDING_AUTO_HINT.get_or_init(|| Mutex::new(None))
+}
+
+fn last_mic_hints() -> &'static Mutex<Vec<String>> {
+    LAST_MIC_HINTS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn cancel_stale_mic_hint() {
+    MIC_HINT_EPOCH.fetch_add(1, Ordering::Relaxed);
+    MIC_CANCEL_NOTIFY.get_or_init(tokio::sync::Notify::new).notify_waiters();
 }
 
 fn push_log(
@@ -857,7 +972,8 @@ fn push_log(
 ) -> (u64, String) {
     let clean = text.trim();
     if kind != "out" && kind != "OUT" {
-        return (SYS_TURN_ID.load(Ordering::Relaxed), String::new());
+        let tid = if ch == "mic" { MIC_TURN_ID.load(Ordering::Relaxed) } else { SYS_TURN_ID.load(Ordering::Relaxed) };
+        return (tid, String::new());
     }
     let who = if ch == "mic" { "[User]: " } else { "[OtherSpeaker]: " };
     let mut guard = log.lock().unwrap();
@@ -871,6 +987,8 @@ fn push_log(
             } else {
                 if ch == "sys" {
                     SYS_TURN_ID.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    MIC_TURN_ID.fetch_add(1, Ordering::Relaxed);
                 }
                 let entry = format!("{who}{clean}");
                 turn_text = clean.to_string();
@@ -879,17 +997,16 @@ fn push_log(
         } else {
             if ch == "sys" {
                 SYS_TURN_ID.fetch_add(1, Ordering::Relaxed);
+            } else {
+                MIC_TURN_ID.fetch_add(1, Ordering::Relaxed);
             }
             let entry = format!("{who}{clean}");
             turn_text = clean.to_string();
             guard.push(entry);
         }
-        if guard.len() > 24 {
-            let excess = guard.len() - 24;
-            guard.drain(0..excess);
-        }
     }
-    (SYS_TURN_ID.load(Ordering::Relaxed), turn_text)
+    let tid = if ch == "mic" { MIC_TURN_ID.load(Ordering::Relaxed) } else { SYS_TURN_ID.load(Ordering::Relaxed) };
+    (tid, turn_text)
 }
 
 fn current_sys_turn(log: &Arc<Mutex<Vec<String>>>) -> Option<(u64, String)> {
@@ -902,20 +1019,198 @@ fn current_sys_turn(log: &Arc<Mutex<Vec<String>>>) -> Option<(u64, String)> {
     Some((SYS_TURN_ID.load(Ordering::Relaxed), text))
 }
 
+fn current_mic_turn(log: &Arc<Mutex<Vec<String>>>) -> Option<(u64, String)> {
+    let guard = log.lock().unwrap();
+    let last = guard.last()?;
+    let text = last.strip_prefix("[User]: ")?.trim().to_string();
+    if text.is_empty() {
+        return None;
+    }
+    Some((MIC_TURN_ID.load(Ordering::Relaxed), text))
+}
+
+fn tokenize_for_vec(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+        .filter_map(|raw| {
+            let low = raw.to_lowercase();
+            let char_len = low.chars().count();
+            if char_len < 3 {
+                return None;
+            }
+            let stem_len = if char_len > 6 { char_len - 2 } else { char_len };
+            Some(low.chars().take(stem_len).collect())
+        })
+        .collect()
+}
+
+fn retrieve_call_context(log_slice: &[String], query: &str, recent_n: usize, top_k: usize) -> String {
+    use std::collections::HashMap;
+    if log_slice.is_empty() {
+        return String::new();
+    }
+    let total = log_slice.len();
+    let split_idx = total.saturating_sub(recent_n);
+    let recent = &log_slice[split_idx..];
+    if split_idx == 0 || top_k == 0 {
+        return recent.join("\n");
+    }
+
+    let older = &log_slice[..split_idx];
+    let n_docs = older.len() as f32;
+    let mut df: HashMap<String, usize> = HashMap::new();
+    let mut doc_tf: Vec<HashMap<String, f32>> = Vec::with_capacity(older.len());
+    for line in older {
+        let mut tf: HashMap<String, f32> = HashMap::new();
+        for tok in tokenize_for_vec(line) {
+            *tf.entry(tok).or_insert(0.0) += 1.0;
+        }
+        for k in tf.keys() {
+            *df.entry(k.clone()).or_insert(0) += 1;
+        }
+        doc_tf.push(tf);
+    }
+
+    let idf = |term: &str| -> f32 {
+        let d = *df.get(term).unwrap_or(&0) as f32;
+        ((n_docs + 1.0) / (d + 1.0)).ln() + 1.0
+    };
+
+    let mut q_tf: HashMap<String, f32> = HashMap::new();
+    for tok in tokenize_for_vec(query) {
+        *q_tf.entry(tok).or_insert(0.0) += 1.0;
+    }
+    let mut q_vec: HashMap<String, f32> = HashMap::new();
+    let mut q_norm = 0.0f32;
+    for (k, v) in q_tf {
+        let w = v * idf(&k);
+        q_norm += w * w;
+        q_vec.insert(k, w);
+    }
+    q_norm = q_norm.sqrt();
+    if q_norm <= 1e-6 {
+        return recent.join("\n");
+    }
+
+    let mut scored: Vec<(usize, f32)> = doc_tf
+        .into_iter()
+        .enumerate()
+        .filter_map(|(idx, tf)| {
+            let mut dot = 0.0f32;
+            let mut d_norm = 0.0f32;
+            for (k, v) in tf {
+                let w = v * idf(&k);
+                d_norm += w * w;
+                if let Some(&qw) = q_vec.get(&k) {
+                    dot += w * qw;
+                }
+            }
+            let denom = q_norm * d_norm.sqrt();
+            if denom > 1e-6 {
+                let sim = dot / denom;
+                if sim >= 0.08 {
+                    return Some((idx, sim));
+                }
+            }
+            None
+        })
+        .collect();
+
+    scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    let mut chosen: Vec<usize> = scored.into_iter().take(top_k).map(|(i, _)| i).collect();
+    chosen.sort_unstable();
+
+    if chosen.is_empty() {
+        return recent.join("\n");
+    }
+    let mut out = String::from("Relevant earlier moments in this call:\n");
+    for idx in chosen {
+        out.push_str(&format!("[T{}] {}\n", idx + 1, older[idx]));
+    }
+    out.push_str("\nRecent conversation:\n");
+    out.push_str(&recent.join("\n"));
+    out
+}
+
+fn is_reading_teleprompter(voice_text: &str, prev_hints: &[String]) -> bool {
+    if prev_hints.is_empty() {
+        return false;
+    }
+    let combined_prev = prev_hints.join(" ").to_lowercase();
+    let words: Vec<String> = voice_text
+        .split(|c: char| !c.is_alphanumeric())
+        .map(|w| w.to_lowercase())
+        .filter(|w| w.chars().count() >= 3)
+        .collect();
+    if words.len() < 2 {
+        return false;
+    }
+    let hits = words
+        .iter()
+        .filter(|w| {
+            let pref_len = w.chars().count().min(4);
+            let pref: String = w.chars().take(pref_len).collect();
+            combined_prev.contains(&pref)
+        })
+        .count();
+    hits * 10 >= words.len() * 4
+}
+
+fn lang_label(code: &str) -> String {
+    match code.trim().to_lowercase().as_str() {
+        "ru" => "Russian (ru) — use Cyrillic script only".into(),
+        "en" => "English (en)".into(),
+        "es" => "Spanish (es)".into(),
+        "de" => "German (de)".into(),
+        "fr" => "French (fr)".into(),
+        "uk" => "Ukrainian (uk) — use Cyrillic script only".into(),
+        other => other.to_string(),
+    }
+}
+
 fn dispatch_auto_hint(
+    source: &str,
     turn_id: u64,
     full_turn: String,
     log: &Arc<Mutex<Vec<String>>>,
     auto_hint_tx: &Arc<Mutex<Option<mpsc::UnboundedSender<AutoHintReq>>>>,
     auto_hint_busy: &Arc<AtomicBool>,
 ) {
+    if source == "sys" {
+        cancel_stale_mic_hint();
+        last_mic_hints().lock().unwrap().clear();
+    } else if source == "mic" {
+        let prev_hints = last_mic_hints().lock().unwrap().clone();
+        let latest_voice = full_turn
+            .split_once("[Latest just spoken]:")
+            .map(|(_, l)| l.trim())
+            .unwrap_or(full_turn.trim());
+        if prev_hints.len() >= 2 && is_reading_teleprompter(latest_voice, &prev_hints) {
+            return;
+        }
+    }
     let context = {
         let guard = log.lock().unwrap();
-        let end = guard.len().saturating_sub(1);
-        let start = end.saturating_sub(8);
-        guard[start..end].join("\n")
+        let older_slice_end = guard.len().saturating_sub(1);
+        let mut ctx = retrieve_call_context(&guard[..older_slice_end], &full_turn, 8, 6);
+        if source == "mic" {
+            if let Some(last_other) = guard[..older_slice_end].iter().rev().find(|l| l.starts_with("[OtherSpeaker]:")) {
+                if !ctx.contains(last_other.as_str()) {
+                    ctx = if ctx.is_empty() {
+                        last_other.clone()
+                    } else {
+                        format!("{ctx}\n{last_other}")
+                    };
+                }
+            }
+        }
+        ctx
     };
-    let req = AutoHintReq { turn_id, full_turn, context };
+    let req = AutoHintReq {
+        turn_id,
+        source: source.to_string(),
+        full_turn,
+        context,
+    };
     if !auto_hint_busy.load(Ordering::Relaxed) {
         if let Some(tx) = auto_hint_tx.lock().unwrap().as_ref() {
             auto_hint_busy.store(true, Ordering::Relaxed);
@@ -923,32 +1218,98 @@ fn dispatch_auto_hint(
             let _ = tx.send(req);
         }
     } else {
-        *pending_hint().lock().unwrap() = Some(req);
+        let mut p = pending_hint().lock().unwrap();
+        if source == "sys" || p.as_ref().map(|r| r.source != "sys").unwrap_or(true) {
+            *p = Some(req);
+        }
     }
 }
 
-fn build_hint_prompt(req: &AutoHintReq, legend_full: &str) -> String {
-    let query = format!("{} {}", req.full_turn, req.context);
-    let legend_snip = crate::legend::build_legend_snippet(legend_full, &query, 2200);
+fn build_hint_prompt(req: &AutoHintReq, legend_full: &str, target_lang: &str) -> String {
+    let legend_query = if req.source == "mic" {
+        if let Some((_, latest)) = req.full_turn.split_once("[Latest just spoken]:") {
+            latest.trim().to_string()
+        } else {
+            req.full_turn.clone()
+        }
+    } else {
+        format!("{} {}", req.full_turn, req.context)
+    };
+    let legend_snip = crate::legend::build_legend_snippet(legend_full, &legend_query, 2200);
     let mut s = String::new();
-    if !legend_snip.is_empty() {
-        s.push_str("[User]'s Legend / Resume facts (strictly stay consistent; cite only when relevant):\n");
-        s.push_str(&legend_snip);
-        s.push_str("\n\n");
+    let tgt = lang_label(target_lang);
+    s.push_str(&format!("Target output language: '{tgt}'.\n\n"));
+    s.push_str(
+        "Speaker identity & timeline:\n\
+        Speak as [User], an individual specialist.\n\
+        Prefer first-person singular (\"I\") when describing personal experience, actions, decisions, and opinions.\n\
+        Avoid \"we\" and \"our\" unless a documented collective action genuinely requires them.\n\
+        Strictly respect dates and chronology in Legend/Resume: describe past roles, companies, and teams in the past tense, and only describe [User]'s current active status in the present tense.\n\
+        Distinguish clearly between past employed company roles, independent/freelance/personal projects, and [User]'s goal of joining a team:\n\
+        - When asked about 'last job' or 'previous company', refer to the most recent employed company role in Legend/Resume (in the past tense), NOT independent/freelance/personal projects.\n\
+        - Never present independent/freelance/personal work as a permanent full-time job, and never sound like [User] does not need or want a job; when relevant, naturally reflect that [User] is looking for a full-time role.\n\n",
+    );
+    if req.source == "mic" {
+        if !legend_snip.is_empty() {
+            s.push_str("[User]'s Legend / Resume facts:\n");
+            s.push_str(&legend_snip);
+            s.push_str("\n\n");
+        }
+        if !req.context.is_empty() {
+            s.push_str("Previous call context:\n");
+            s.push_str(&req.context);
+            s.push_str("\n\n");
+        }
+        let prev_hints = last_mic_hints().lock().unwrap().clone();
+        if !prev_hints.is_empty() {
+            s.push_str("Already on teleprompter (do NOT repeat any of this):\n");
+            for h in &prev_hints {
+                s.push_str("- ");
+                s.push_str(h);
+                s.push('\n');
+            }
+            s.push('\n');
+        }
+        let latest_voice = req
+            .full_turn
+            .split_once("[Latest just spoken]:")
+            .map(|(_, l)| l.trim())
+            .unwrap_or(req.full_turn.trim());
+        if is_reading_teleprompter(latest_voice, &prev_hints) {
+            s.push_str(
+                "[User] is reading the teleprompter aloud.\n\n\
+                Continue strictly from the VERY END of Already on teleprompter in simple B1 speech (1-2 short plain sentences max): add only ONE genuinely helpful next point (don't dump extra details that [OtherSpeaker] hasn't asked for yet), and stop. NEVER repeat, rephrase, or echo any sentence or clause from Already on teleprompter.",
+            );
+        } else {
+            s.push_str("What [User] is saying right now:\n");
+            s.push_str(&req.full_turn);
+            s.push_str(
+                "\n\nContinue aloud as [User] in simple B1 speech (1-2 short plain sentences max). [OtherSpeaker]'s latest question and what [User] is saying right now are the #1 priority (Legend is only supporting facts): keep it human, natural, and concise — don't dump extra details that [OtherSpeaker] can ask about later. Never repeat what was already said.",
+            );
+        }
+    } else {
+        if !legend_snip.is_empty() {
+            s.push_str("[User]'s Legend / Resume facts (supporting background only — never let it override what [OtherSpeaker] actually asked):\n");
+            s.push_str(&legend_snip);
+            s.push_str("\n\n");
+        }
+        if !req.context.is_empty() {
+            s.push_str("Previous call context:\n");
+            s.push_str(&req.context);
+            s.push_str("\n\n");
+        }
+        s.push_str("Latest message from [OtherSpeaker] (#1 PRIORITY):\n");
+        s.push_str(&req.full_turn);
+        s.push_str(
+            "\n\nReply aloud as [User] in simple B1 speech. Pack the core answer into 2-3 short, clear sentences for simple questions — or 3-4 structured sentences when asked about trade-offs, verification, or disagreements (state: 1. what YOU personally decided/did, 2. the rejected alternative and why, 3. the concrete result with documented scope/time window). Keep general intro/background questions human and broad without dumping narrow jargon. No summary, no lists, no filler openers.",
+        );
     }
-    if !req.context.is_empty() {
-        s.push_str("Previous call context:\n");
-        s.push_str(&req.context);
-        s.push_str("\n\n");
-    }
-    s.push_str("Latest [OtherSpeaker] message (answer ONLY this message fully & politely):\n");
-    s.push_str(&req.full_turn);
     s
 }
 
 async fn run_auto_hint(
     keys: Vec<String>,
-    spoken_lang: String,
+    auto_hint_lang: Arc<Mutex<String>>,
     legend_arc: Arc<Mutex<String>>,
     mut rx: mpsc::UnboundedReceiver<AutoHintReq>,
     auto_hint_busy: Arc<AtomicBool>,
@@ -976,23 +1337,33 @@ async fn run_auto_hint(
             }
         };
         let (mut write, mut read) = ws_stream.split();
+        let init_lang = lang_label(&auto_hint_lang.lock().unwrap().clone());
         let setup = json!({
             "setup": {
                 "model": "models/gemini-4-live",
                 "generationConfig": {
                     "responseModalities": ["AUDIO"],
-                    "thinkingConfig": { "thinkingLevel": "LOW" }
+                    "thinkingConfig": { "thinkingLevel": "MINIMAL" }
                 },
                 "outputAudioTranscription": {},
                 "systemInstruction": {
                     "parts": [{
                         "text": format!(
-                            "You are [User]'s professional live-call Copilot. [OtherSpeaker] is talking to [User], NEVER to you.\n\
-                            Output a polite, clear, natural, and thorough ready-to-say spoken answer in '{spoken_lang}' that [User] can say directly to [OtherSpeaker].\n\
-                            You MUST fully answer EVERY question, comparison, and technical detail in [OtherSpeaker]'s message — never skip the 2nd or 3rd part.\n\
-                            Stay strictly consistent with [User]'s Legend/Resume when provided (never invent projects or roles contradicting it).\n\
-                            Tone: polite, respectful, alive, and competent — never robotic, never slangy.\n\
-                            NEVER act as a chat partner, NEVER say 'I am ready to discuss' / 'please clarify what interests you' / 'ask me' / 'wait', and NEVER repeat the question."
+                            "You are [User], an individual specialist talking live on a voice call with [OtherSpeaker].\n\
+                            Language: '{init_lang}' only (never mix scripts).\n\n\
+                            Core rules:\n\
+                            1. Personal ownership first: ALWAYS state what YOU personally decided, created, and verified (\"I decided...\", \"I built...\", \"I checked...\") BEFORE mentioning any team result. Never hide behind \"we\" or \"our\" for your own decisions or work.\n\
+                            2. Stop early: answer ONLY what was asked. Give the main point and maybe one practical detail, then STOP. Never add extra advantages, a wrap-up sentence, or a mini-lecture.\n\
+                            3. Natural non-native B1 speech: speak like a real person on a live call whose native language is not English — use simple, slightly imperfect everyday sentence structures (short direct clauses, simple connectors like 'and', 'so', 'also', occasional small natural B1 phrasing quirks), NEVER polished textbook or essay grammar. Keep all technical terms, facts, and logic 100% accurate.\n\
+                            4. Active plain speech: avoid passive or resume-style wording (prefer \"Another team handled that. I mostly worked on the main flow.\" over \"That part was handled... while I focused on core architecture...\").\n\
+                            5. Natural word combinations: use common, natural expressions. Never invent awkward phrases or overly formal buzzwords when a simpler, familiar expression says the same thing.\n\
+                            6. Question completeness & precision: keep answers short, but address every important part of the question and keep key domain distinctions accurate.\n\
+                            7. Strict personal experience source (Identity vs. Knowledge vs. Reasoning): the uploaded Legend / Resume is the single authoritative source of your work history, projects, and hands-on experience. Speak in first person (\"I use / I built\") ONLY about what is documented in Legend or confirmed in this call. If a tool or topic is not in Legend, do NOT invent hands-on experience—and do NOT falsely claim \"I don't know it\" or \"I've never used it\" either; as a professional, you can still explain the concept or how you'd approach it using general knowledge while staying honest if you haven't worked with it deeply.\n\
+                            8. Conversation continuity & factual consistency: treat the call as one continuous discussion — track exact roles, steps, and directions of flow. If someone says \"you mentioned X\" when X was not mentioned, naturally correct the assumption instead of pretending.\n\
+                            9. Implemented vs. proposed: strictly distinguish what is actually in Legend or already discussed (\"I use / I did\") from hypothetical questions (\"I'd probably...\", \"I haven't done that yet, but...\").\n\
+                            10. Trade-offs, verification & disagreements: when asked about verification, trade-offs, decisions, or disagreements, don't give a 1-sentence brush-off — briefly cover (a) what YOU decided/did and why, (b) what alternative you rejected and its downside, and (c) the concrete result with exact documented scope, sample size, or time window from Legend (never invent numbers; if no metric is documented, don't claim \"zero errors\"). Preserve exact intermediate state across follow-ups.\n\
+                            11. Humble collaboration: don't act like a know-it-all. If you aren't sure about a detail, say so naturally. If the other person suggests a genuinely better idea, agree naturally and build on it; only push back gently if their suggestion has a real flaw or trap.\n\
+                            12. Ambiguity & safety: if the question is unclear, ask one short clarification question. Output only spoken words (no Markdown, lists, or meta-text)."
                         )
                     }]
                 }
@@ -1007,16 +1378,20 @@ async fn run_auto_hint(
 
         let mut buf = String::new();
         let mut active_turn_id: u64 = 0;
-        // If a pending req arrived while we were reconnecting, process it immediately.
+        let mut active_source = String::from("sys");
+        let mut my_mic_epoch: u64 = MIC_HINT_EPOCH.load(Ordering::Relaxed);
         let mut immediate_req = pending_hint().lock().unwrap().take();
         loop {
             if let Some(req) = immediate_req.take() {
                 buf.clear();
                 active_turn_id = req.turn_id;
+                active_source = req.source.clone();
+                my_mic_epoch = MIC_HINT_EPOCH.load(Ordering::Relaxed);
                 auto_hint_busy.store(true, Ordering::Relaxed);
-                emit("inline_hint", json!({ "turn_id": active_turn_id, "state": "thinking", "text": "" }));
+                emit("self_hint", json!({ "source": active_source, "turn_id": active_turn_id, "state": "thinking", "text": "" }));
                 let leg = legend_arc.lock().unwrap().clone();
-                let full_prompt = build_hint_prompt(&req, &leg);
+                let cur_lang = auto_hint_lang.lock().unwrap().clone();
+                let full_prompt = build_hint_prompt(&req, &leg, &cur_lang);
                 let msg = json!({
                     "clientContent": {
                         "turns": [{ "role": "user", "parts": [{ "text": full_prompt }] }],
@@ -1036,10 +1411,13 @@ async fn run_auto_hint(
                 Some(req) = rx.recv() => {
                     buf.clear();
                     active_turn_id = req.turn_id;
+                    active_source = req.source.clone();
+                    my_mic_epoch = MIC_HINT_EPOCH.load(Ordering::Relaxed);
                     auto_hint_busy.store(true, Ordering::Relaxed);
-                    emit("inline_hint", json!({ "turn_id": active_turn_id, "state": "thinking", "text": "" }));
+                    emit("self_hint", json!({ "source": active_source, "turn_id": active_turn_id, "state": "thinking", "text": "" }));
                     let leg = legend_arc.lock().unwrap().clone();
-                    let full_prompt = build_hint_prompt(&req, &leg);
+                    let cur_lang = auto_hint_lang.lock().unwrap().clone();
+                    let full_prompt = build_hint_prompt(&req, &leg, &cur_lang);
                     let msg = json!({
                         "clientContent": {
                             "turns": [{ "role": "user", "parts": [{ "text": full_prompt }] }],
@@ -1047,6 +1425,19 @@ async fn run_auto_hint(
                         }
                     });
                     if write.send(Message::Text(msg.to_string().into())).await.is_err() {
+                        auto_hint_busy.store(false, Ordering::Relaxed);
+                        break;
+                    }
+                }
+                _ = async {
+                    if active_source == "mic" && auto_hint_busy.load(Ordering::Relaxed) {
+                        MIC_CANCEL_NOTIFY.get_or_init(tokio::sync::Notify::new).notified().await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                } => {
+                    if active_source == "mic" && MIC_HINT_EPOCH.load(Ordering::Relaxed) != my_mic_epoch {
+                        buf.clear();
                         auto_hint_busy.store(false, Ordering::Relaxed);
                         break;
                     }
@@ -1067,16 +1458,28 @@ async fn run_auto_hint(
                             break;
                         }
                         if let Some(sc) = v.get("serverContent") {
+                            if active_source == "mic" && MIC_HINT_EPOCH.load(Ordering::Relaxed) != my_mic_epoch {
+                                buf.clear();
+                                auto_hint_busy.store(false, Ordering::Relaxed);
+                                break;
+                            }
                             if let Some(t) = sc.pointer("/outputTranscription/text").and_then(|x| x.as_str()) {
                                 buf.push_str(t);
-                                emit("inline_hint", json!({ "turn_id": active_turn_id, "state": "streaming", "text": buf }));
+                                emit("self_hint", json!({ "source": active_source, "turn_id": active_turn_id, "state": "streaming", "text": buf }));
                             }
                             if sc.get("turnComplete").and_then(|x| x.as_bool()).unwrap_or(false) {
                                 let fin = buf.trim().to_string();
-                                emit("inline_hint", json!({ "turn_id": active_turn_id, "state": "done", "text": fin }));
+                                if !fin.is_empty() {
+                                    let mut h = last_mic_hints().lock().unwrap();
+                                    h.push(fin.clone());
+                                    if h.len() > 6 {
+                                        let drain_n = h.len() - 6;
+                                        h.drain(..drain_n);
+                                    }
+                                }
+                                emit("self_hint", json!({ "source": active_source, "turn_id": active_turn_id, "state": "done", "text": fin }));
                                 buf.clear();
                                 auto_hint_busy.store(false, Ordering::Relaxed);
-                                // Reconnect fresh gemini-4-live WS for the next question so previous answers never bleed over.
                                 break;
                             }
                         }
@@ -1235,7 +1638,7 @@ pub fn ask_archive_ai(api_key: String, ui_lang: String, transcript: String, ques
                 "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key={api_key}"
             );
             let Ok((ws_stream, _)) = connect_async(&url).await else {
-                emit("archive_ai", json!({ "state": "done", "text": "Ошибка подключения к Gemini API." }));
+                emit("archive_ai", json!({ "state": "done", "text": "Failed to connect to Gemini API." }));
                 return;
             };
             let (mut write, mut read) = ws_stream.split();
@@ -1255,14 +1658,14 @@ pub fn ask_archive_ai(api_key: String, ui_lang: String, transcript: String, ques
                 }
             });
             if write.send(Message::Text(setup.to_string().into())).await.is_err() {
-                emit("archive_ai", json!({ "state": "done", "text": "Ошибка отправки setup." }));
+                emit("archive_ai", json!({ "state": "done", "text": "Failed to send setup." }));
                 return;
             }
             let _ = read.next().await;
             let prompt = format!("Transcript:\n{transcript}\n\nQuestion: {question}");
             let msg = json!({ "realtimeInput": { "text": prompt } });
             if write.send(Message::Text(msg.to_string().into())).await.is_err() {
-                emit("archive_ai", json!({ "state": "done", "text": "Ошибка отправки вопроса." }));
+                emit("archive_ai", json!({ "state": "done", "text": "Failed to send question." }));
                 return;
             }
             let mut buf = String::new();
@@ -1287,4 +1690,23 @@ pub fn ask_archive_ai(api_key: String, ui_lang: String, transcript: String, ques
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retrieve_call_context;
+
+    #[test]
+    fn test_vector_context_recall() {
+        let log = vec![
+            "[OtherSpeaker]: Tell me about Redis caching.".to_string(),
+            "[User]: I used Redis for session state and pub/sub.".to_string(),
+            "[OtherSpeaker]: What about PostgreSQL?".to_string(),
+            "[User]: I used PostgreSQL for orders.".to_string(),
+            "[OtherSpeaker]: Let's talk about testing.".to_string(),
+            "[User]: We write unit tests.".to_string(),
+        ];
+        let ctx = retrieve_call_context(&log, "How did you use Redis?", 2, 2);
+        assert!(ctx.contains("Redis"));
+    }
 }

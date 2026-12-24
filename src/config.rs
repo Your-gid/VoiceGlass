@@ -39,8 +39,10 @@ pub struct AppConfig {
     pub opacity: f64,
     pub copilot_enabled: bool,
     pub copilot_auto: bool,
+    pub auto_hint_lang: String,
     pub copilot_lang: String,
     pub exclude_from_capture: bool,
+    pub capture_mode: String,
     pub screenshot_prompt: String,
     pub legend_name: String,
     pub legend_context: String,
@@ -59,8 +61,10 @@ impl Default for AppConfig {
             opacity: 0.88,
             copilot_enabled: true,
             copilot_auto: false,
+            auto_hint_lang: "en".into(),
             copilot_lang: "en".into(),
             exclude_from_capture: false,
+            capture_mode: "normal".into(),
             screenshot_prompt: "Analyze this screenshot and tell me the concrete actions or answer I should give right now. If there is code or a technical task, point out the exact bug/issue first, then provide the complete corrected code formatted with proper line breaks inside a fenced markdown code block (```lang ... ```).".into(),
             legend_name: String::new(),
             legend_context: String::new(),
@@ -110,6 +114,14 @@ pub fn load_config() -> AppConfig {
             if !cfg.onboarded && cfg.api_keys.iter().any(|k| !k.trim().is_empty()) {
                 cfg.onboarded = true;
             }
+            if cfg.capture_mode.trim().is_empty() || cfg.capture_mode == "normal" {
+                if cfg.exclude_from_capture {
+                    cfg.capture_mode = "hidden".into();
+                } else {
+                    cfg.capture_mode = "normal".into();
+                }
+            }
+            cfg.exclude_from_capture = cfg.capture_mode != "normal";
             return cfg;
         }
     }

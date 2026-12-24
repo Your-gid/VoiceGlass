@@ -84,11 +84,12 @@
 
   <div class="head">
     <div id="arch-title" class="drag" onmousedown="if(event.button===0) ipcSend('archive_drag')">Архив созвона</div>
+    <button id="btn-arch-continue" class="btn-glass" style="padding:4px 10px;font-size:11px;white-space:nowrap;" onclick="ipcSend('archive_continue')">Продолжить встречу</button>
     <button class="win-btn" onclick="ipcSend('archive_close')">✕</button>
   </div>
 
   <div class="chat-wrap">
-    <div id="arch-chat" class="chat"></div>
+    <div id="arch-chat" class="chat" onscroll="syncArchiveScroll()"></div>
   </div>
 
   <div id="ai-card" class="ai-card">
@@ -124,10 +125,18 @@ window.setArchiveLang = function(lang) {
   if (titleEl && !titleEl.dataset.hasRecordTitle) {
     titleEl.textContent = tr("archive_title");
   }
+  const contBtn = document.getElementById("btn-arch-continue");
+  if (contBtn) contBtn.textContent = tr("continue_call");
 };
 let CALL_TRANSCRIPT = "";
 function ipcSend(cmd, args = {}) {
   window.ipc.postMessage(JSON.stringify({ cmd, args }));
+}
+function syncArchiveScroll() {
+  const c = document.getElementById("arch-chat");
+  if (!c) return;
+  const maxS = Math.max(1, c.scrollHeight - c.clientHeight);
+  ipcSend("archive_sync_scroll", { ratio: c.scrollTop / maxS });
 }
 window.loadArchiveCall = function(record) {
   const titleEl = document.getElementById("arch-title");

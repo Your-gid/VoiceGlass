@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<style>
+  :root {
+    --bg: rgba(14, 16, 22, 0.94);
+    --panel: rgba(255, 255, 255, 0.045);
+    --border: rgba(255, 255, 255, 0.11);
+    --text: #f8fafc;
+    --text-dim: #94a3b8;
+    --accent: #34d399;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #0e1016;
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+    color: var(--text); user-select: none;
+  }
+  .shell {
+    width: 100%; height: 100%;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 0;
+    padding: 12px 16px;
+    display: flex; flex-direction: column; gap: 10px;
+    position: relative;
+  }
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    min-height: 32px;
+  }
+  .title { font-size: 14px; font-weight: 600; color: var(--text); letter-spacing: 0.2px; }
+  .pills { display: flex; align-items: center; gap: 8px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 9px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--border);
+    font-size: 11px; color: var(--text-dim);
+  }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: #64748b; }
+  .dot.on { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+  .dot.busy { background: #fbbf24; }
+  .btn-primary {
+    background: #10b981; color: #052e16; border: none; border-radius: 8px;
+    padding: 6px 14px; font-size: 12px; font-weight: 600;
+  }
+  .btn-glass {
+    background: rgba(255,255,255,0.08); color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 6px 12px; font-size: 12px;
+  }
+  .setup-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .card-title { font-size: 13px; font-weight: 600; }
+  .card-sub { font-size: 11.5px; color: var(--text-dim); }
+  .history-card {
+    flex: 1; min-height: 0;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px;
+  }
+  .chat-wrap {
+    flex: 1; min-height: 0;
+    background: rgba(0, 0, 0, 0.26);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 0;
+    padding: 10px 12px;
+    overflow-y: auto; scrollbar-width: none;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .chat-wrap::-webkit-scrollbar { display: none; }
+  .msg {
+    max-width: 86%; padding: 8px 11px; border-radius: 10px;
+    font-size: 12.5px; line-height: 1.42; word-break: break-word;
+  }
+  .msg.sys {
+    align-self: flex-start;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+  }
+  .msg.mic {
+    align-self: flex-end;
+    background: rgba(255, 255, 255, 0.085);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+  }
+  .meta { font-size: 10.5px; color: var(--text-dim); margin-bottom: 3px; }
+  .bottom {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 14px; padding-top: 2px;
+  }
+  .tog {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 11.5px; color: var(--text-dim);
+  }
+  .sw {
+    width: 32px; height: 17px; border-radius: 999px;
+    background: rgba(255,255,255,0.16); position: relative;
+  }
+  .sw::after {
+    content: ""; position: absolute; left: 2px; top: 2px;
+    width: 13px; height: 13px; border-radius: 50%; background: #fff;
+  }
+  .tog.on .sw { background: #10b981; }
+  .tog.on .sw::after { transform: translateX(15px); }
+  .tog.on { color: var(--text); }
+  .hidden { display: none !important; }
+  .modal-back {
+    position: absolute; inset: 0;
+    background: rgba(8, 10, 14, 0.78);
+    display: flex; align-items: center; justify-content: center;
+    padding: 20px; z-index: 10;
+  }
+  .modal {
+    width: 100%; max-width: 520px;
+    background: #13161e; border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .modal h2 { font-size: 14px; font-weight: 600; }
+  .field-row {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 6px 10px; background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.07); border-radius: 8px;
+    font-size: 12px; color: var(--text-dim);
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <!-- Setup / Main Menu View -->
+  <div id="view-setup" style="display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;">
+    <div class="topbar">
+      <span class="title">VoiceGlass</span>
+      <div class="pills">
+        <div class="pill"><span id="sdot-api1" class="dot"></span>API 1</div>
+        <div class="pill"><span id="sdot-api2" class="dot"></span>API 2</div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <span id="lbl-start" class="btn-primary">Запустить</span>
+        <span id="lbl-settings" class="btn-glass">Настройки</span>
+      </div>
+    </div>
+    <div class="setup-grid">
+      <div class="card">
+        <div id="lbl-my-voice" class="card-title">Мой голос</div>
+        <div id="lbl-mic-sub" class="card-sub">Микрофон</div>
+      </div>
+      <div class="card">
+        <div id="lbl-partner" class="card-title">Собеседник</div>
+        <div id="lbl-sys-sub" class="card-sub">Звук звонка</div>
+      </div>
+    </div>
+    <div class="history-card">
+      <div id="lbl-history" class="card-title">История созвонов</div>
+    </div>
+  </div>
+
+  <!-- Meeting / Chat View -->
+  <div id="view-meeting" class="hidden" style="display:flex;flex-direction:column;gap:10px;flex:1;min-height:0;">
+    <div class="topbar">
+      <span class="title">VoiceGlass</span>
+      <div class="pills">
+        <div class="pill"><span id="cdot-mic" class="dot"></span><span id="lbl-mic">Микр</span></div>
+        <div class="pill"><span id="cdot-sys" class="dot"></span><span id="lbl-sys">Звук</span></div>
+      </div>
+    </div>
+    <div id="clear-chat" class="chat-wrap"></div>
+    <div class="bottom">
+      <div id="ctog-mic" class="tog on"><span class="sw"></span><span id="lbl-tr-mic">Мой перевод</span></div>
+      <div id="ctog-sys" class="tog on"><span class="sw"></span><span id="lbl-tr-sys">Перевод собеседника</span></div>
+    </div>
+  </div>
+
+  <!-- Clean Settings Modal -->
+  <div id="view-settings" class="modal-back hidden">
+    <div class="modal">
+      <h2 id="lbl-cfg-title">Настройки</h2>
+      <div class="field-row"><span id="lbl-cfg-api">Gemini API Keys</span><span>••••••</span></div>
+      <div class="field-row"><span id="lbl-cfg-lang">Язык интерфейса</span><span id="lbl-cfg-lang-val">RU</span></div>
+      <div class="field-row"><span id="lbl-cfg-audio">Аудиоустройства</span><span>OK</span></div>
+    </div>
+  </div>
+</div>
+<script>
+const LABELS = {
+  ru: {
+    mic: "Микр", sys: "Звук", tr_mic: "Мой перевод", tr_sys: "Перевод собеседника",
+    you: "Вы", you_tr: "Вы (перевод)", partner: "Собеседник", partner_tr: "Собеседник (перевод)",
+    start: "Запустить", settings: "Настройки", my_voice: "Мой голос", mic_sub: "Микрофон",
+    partner_title: "Собеседник", sys_sub: "Звук звонка", history: "История созвонов",
+    cfg_lang: "Язык интерфейса", cfg_audio: "Аудиоустройства"
+  },
+  en: {
+    mic: "Mic", sys: "Audio", tr_mic: "My translation", tr_sys: "Partner translation",
+    you: "You", you_tr: "You (translated)", partner: "Partner", partner_tr: "Partner (translated)",
+    start: "Start", settings: "Settings", my_voice: "My Voice", mic_sub: "Microphone",
+    partner_title: "Partner", sys_sub: "Call audio", history: "Call History",
+    cfg_lang: "Interface language", cfg_audio: "Audio devices"
+  }
+};
+let curLang = "ru";
+let trMic = true;
+let trSys = true;
+
+function applyLang(lang) {
+  curLang = LABELS[lang] ? lang : "en";
+  const L = LABELS[curLang];
+  document.getElementById("lbl-mic").textContent = L.mic;
+  document.getElementById("lbl-sys").textContent = L.sys;
+  document.getElementById("lbl-tr-mic").textContent = L.tr_mic;
+  document.getElementById("lbl-tr-sys").textContent = L.tr_sys;
+  document.getElementById("lbl-start").textContent = L.start;
+  document.getElementById("lbl-settings").textContent = L.settings;
+  document.getElementById("lbl-my-voice").textContent = L.my_voice;
+  document.getElementById("lbl-mic-sub").textContent = L.mic_sub;
+  document.getElementById("lbl-partner").textContent = L.partner_title;
+  document.getElementById("lbl-sys-sub").textContent = L.sys_sub;
+  document.getElementById("lbl-history").textContent = L.history;
+  document.getElementById("lbl-cfg-title").textContent = L.settings;
+  document.getElementById("lbl-cfg-lang").textContent = L.cfg_lang;
+  document.getElementById("lbl-cfg-lang-val").textContent = (lang || "ru").toUpperCase();
+  document.getElementById("lbl-cfg-audio").textContent = L.cfg_audio;
+}
+
+function setView(view, settingsOpen) {
+  const isMeeting = view === "meeting";
+  document.getElementById("view-setup").classList.toggle("hidden", isMeeting);
+  document.getElementById("view-meeting").classList.toggle("hidden", !isMeeting);
+  document.getElementById("view-settings").classList.toggle("hidden", !settingsOpen);
+}
+
+function syncToggles() {
+  document.getElementById("ctog-mic").classList.toggle("on", !!trMic);
+  document.getElementById("ctog-sys").classList.toggle("on", !!trSys);
+}
+
+function appendBubble(ch, lbl, text) {
+  const box = document.getElementById("clear-chat");
+  if (!box) return;
+  const last = box.lastElementChild;
+  const key = ch + ":" + lbl;
+  if (last && last.dataset.ckey === key) {
+    last.querySelector(".txt").textContent += text;
+  } else {
+    const el = document.createElement("div");
+    el.className = "msg " + ch;
+    el.dataset.ckey = key;
+    const m = document.createElement("div");
+    m.className = "meta";
+    m.textContent = lbl;
+    const t = document.createElement("div");
+    t.className = "txt";
+    t.textContent = text;
+    el.appendChild(m);
+    el.appendChild(t);
+    box.appendChild(el);
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
+window.onClearMirrorInit = function(state) {
+  if (!state) return;
+  applyLang(state.ui_lang || "en");
+  trMic = !!state.mic_tr;
+  trSys = !!state.sys_tr;
+  syncToggles();
+  setView(state.view || "setup", !!state.settings_open);
+  if (document.getElementById("sdot-api1")) {
+    document.getElementById("sdot-api1").className = "dot" + (state.api1 ? " on" : "");
+    document.getElementById("sdot-api2").className = "dot" + (state.api2 ? " on" : "");
+  }
+  const box = document.getElementById("clear-chat");
+  if (box && Array.isArray(state.messages)) {
+    box.innerHTML = "";
+    const L = LABELS[curLang] || LABELS.en;
+    for (const msg of state.messages) {
+      const ch = msg.sender === "mic" ? "mic" : "sys";
+      const lbl = ch === "mic" ? L.you : L.partner;
+      appendBubble(ch, lbl, msg.text || "");
+    }
+  }
+};
+
+window.onClearMirrorEvent = function(ev, p) {
+  if (!p) return;
+  if (ev === "view_sync") {
+    setView(p.view || "setup", !!p.settings_open);
+    if (p.ui_lang) applyLang(p.ui_lang);
+  } else if (ev === "ui_lang") {
+    applyLang(p.lang || "en");
+  } else if (ev === "clear_chat") {
+    const box = document.getElementById("clear-chat");
+    if (box) box.innerHTML = "";
+  } else if (ev === "translate_voice") {
+    if (p.channel === "mic") trMic = !!p.enabled;
+    if (p.channel === "sys") trSys = !!p.enabled;
+    syncToggles();
+  } else if (ev === "ws") {
+    const dMic = document.getElementById("cdot-mic");
+    const dSys = document.getElementById("cdot-sys");
+    if (dMic && p.mic) dMic.className = "dot" + (p.mic === "ready" ? " on" : p.mic === "connecting" ? " busy" : "");
+    if (dSys && p.sys) dSys.className = "dot" + (p.sys === "ready" ? " on" : p.sys === "connecting" ? " busy" : "");
+  } else if (ev === "transcript") {
+    const ch = p.channel === "mic" ? "mic" : "sys";
+    const isOut = p.kind === "out";
+    const allow = (ch === "mic" ? (trMic ? isOut : !isOut) : (trSys ? isOut : !isOut));
+    if (!allow) return;
+    const L = LABELS[curLang] || LABELS.en;
+    const lbl = ch === "mic" ? (isOut ? L.you_tr : L.you) : (isOut ? L.partner_tr : L.partner);
+    appendBubble(ch, lbl, p.text || "");
+  }
+};
+</script>
+</body>
+</html>
